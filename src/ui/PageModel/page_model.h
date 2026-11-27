@@ -13,6 +13,8 @@ extern "C" {
 /* Style1：斯巴鲁森林人主表盘（对应 PageSubaruForester1.qml） */
 extern const ui_node_vtbl_t page_subaru_forester1_vtbl;
 
+extern const ui_node_vtbl_t page_general12_vtbl;
+
 /* GeneralUi1：占位样式，用于验证运行时切换 */
 extern const ui_node_vtbl_t page_general1_vtbl;
 

@@ -113,8 +113,8 @@ static void check_page(bool left, bool right)
     car = child_at(stack, 87, 95);
     CHECK(car != NULL);
     if(car == NULL) return;
-    lamps[0] = image_with_path(car, "SubaruForester/navigation/Deng_02.png");
-    lamps[1] = image_with_path(car, "SubaruForester/navigation/Deng_03.png");
+    lamps[0] = image_with_path(car, "navigation/cropped/Deng_02.png");
+    lamps[1] = image_with_path(car, "navigation/cropped/Deng_03.png");
     for(unsigned i = 0; i < 2U; ++i) {
         CHECK(arrows[i] != NULL && lamps[i] != NULL);
         if(arrows[i] == NULL || lamps[i] == NULL) continue;
@@ -235,11 +235,52 @@ static void test_page(void)
     CHECK(count_timers() == idle_timers);
 }
 
+static uint32_t flushed_pixels;
+
+static void count_flush(lv_display_t *display, const lv_area_t *area, uint8_t *map)
+{
+    (void)map;
+    flushed_pixels += lv_area_get_size(area);
+    lv_display_flush_ready(display);
+}
+
+static void test_blink_redraw(lv_display_t *display)
+{
+    static uint32_t buffer[1920 * 180];
+    car_state_view_t view = {0};
+    view.has_data = true;
+    view.state.turn.valid = true;
+    lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, count_flush);
+    CHECK(ui_app_init());
+    CHECK(ui_app_set_style("forester1"));
+    ui_app_apply(&view);
+    lv_refr_now(display);
+
+    view.state.turn.left = true;
+    view.state.turn.right = true;
+    for(unsigned edge = 0; edge < 4; ++edge) {
+        lv_tick_inc(500);
+        flushed_pixels = 0;
+        ui_app_apply(&view);
+        lv_refr_now(display);
+        /* Two arrows and both lamp patches, including transform rounding. */
+        CHECK(flushed_pixels > 0 && flushed_pixels < 45000U);
+
+        flushed_pixels = 0;
+        ui_app_apply(&view);
+        lv_refr_now(display);
+        CHECK(flushed_pixels == 0);
+    }
+    ui_app_deinit();
+}
+
 int main(void)
 {
     lv_init();
     lv_display_t *display = lv_display_create(1920, 720);
     if(display == NULL) return 1;
+    test_blink_redraw(display);
     lv_display_delete_refr_timer(display);
     test_component();
     test_page();

@@ -132,7 +132,7 @@ static const bool s_mycar_enabled[UI_SETTINGS_MYCAR_COUNT] = {
     true, true, true, true, true, true, true,
 };
 
-/* 单位页：里程 km/mile、温度 °C/°F（Qt 另外的油耗/压力暂无存储，未迁移） */
+/* 单位页：里程 km/mile、温度 °C/°F、油耗 L/100km|km/L|mpg、压力 kPa|bar|PSI */
 static const settings_option_t s_mileage_options[] = {
     {"KM", (uint8_t)CAR_UNIT_METRIC},
     {"MILE", (uint8_t)CAR_UNIT_IMPERIAL},
@@ -143,14 +143,31 @@ static const settings_option_t s_temp_options[] = {
     {"F", (uint8_t)CAR_UNIT_IMPERIAL},
 };
 
+static const settings_option_t s_fuel_options[] = {
+    {"L/100km", (uint8_t)CAR_UNIT_METRIC},
+    {"km/L", (uint8_t)CAR_UNIT_IMPERIAL},
+    {"mpg", (uint8_t)CAR_UNIT_THREE},
+};
+
+static const settings_option_t s_pressure_options[] = {
+    {"KPa", (uint8_t)CAR_UNIT_METRIC},
+    {"Bar", (uint8_t)CAR_UNIT_IMPERIAL},
+    {"PSI", (uint8_t)CAR_UNIT_THREE},
+};
+
 #define MILEAGE_COUNT (uint8_t)(sizeof(s_mileage_options) / sizeof(s_mileage_options[0]))
 #define TEMP_COUNT (uint8_t)(sizeof(s_temp_options) / sizeof(s_temp_options[0]))
+#define FUEL_COUNT (uint8_t)(sizeof(s_fuel_options) / sizeof(s_fuel_options[0]))
+#define PRESSURE_COUNT (uint8_t)(sizeof(s_pressure_options) / sizeof(s_pressure_options[0]))
+
 
 /* 单位页行序：0 里程 / 1 温度 / 2 确定 */
 #define UNIT_ROW_MILEAGE 0U
 #define UNIT_ROW_TEMP 1U
-#define UNIT_ROW_CONFIRM 2U
-#define UNIT_ROW_COUNT 3U
+#define UNIT_ROW_FUEL 2U
+#define UNIT_ROW_PRESSURE 3U
+#define UNIT_ROW_CONFIRM 4U
+#define UNIT_ROW_COUNT 5U
 
 /*
  * 仪表风格：只列当前车型已迁移的可用样式（Qt PageMyCarStyle 按 currentCarId
@@ -194,33 +211,7 @@ static const char *const s_routine_labels[UI_SETTINGS_ROUTINE_COUNT] = {
 
 /* 常用设置的选项定义见 models 目录；不在这里维护重复的文字数组。 */
 
-/* 车辆设置子项（Qt CarSettings.leftModel 顺序） */
-static const char *const s_veh_labels[UI_SETTINGS_VEH_COUNT] = {
-    "LIGHT SETTINGS", "TURN LIGHT", "DOORS", "WIPER", "SERVICE",
-    "REMOTE ENGINE START ", "BACK",
-};
-static const bool s_veh_enabled[UI_SETTINGS_VEH_COUNT] = {
-    true, true, true, true, true, true, true,
-};
-
-/* 灯光设置（Qt LightSettings） */
-static const char *const s_light_labels[UI_SETTINGS_LIGHT_COUNT] = {
-    "WELCOME LIGHT ", "AUTO INTERIOR LIGHT ",
-    "HEADLIGHT SENSITIVITY ", "LIGHT OFF DELAY ", "BACK",
-};
-
-/* 车门设置（Qt DoorSetting） */
-static const char *const s_door_labels[UI_SETTINGS_DOOR_COUNT] = {
-    "HORN FEEDBACK ", "AUTO UNLOCK ", "EXTERNAL DOORS ", "SINGLE DOOR UNLOCK ",
-    "SMART KEY LOCK ", "SELECT UNLOCK ", "AUTO DOOR LOCK ", "BACK",
-};
-
-/* Qt DoorSetting.autolock 的 3 个选项 */
-static const char *const s_auto_unlock_options[3] = {
-    "IGN OFF", "P SHIFT", "OFF",
-};
-
-/* Qt LightSettings：点灯灵敏度 4 项、灯光关闭延时 8 项 */
+/* LightSettings：点灯灵敏度 4 项、灯光关闭延时 8 项 */
 static const char *const s_sensitivity_options[4] = {
     "SLOW", "STANDARD", "FAST", "VERY FAST",
 };
@@ -232,7 +223,22 @@ static const char *const s_auto_lock_options[3] = {
     "SPEED", "P SHIFT", "OFF",
 };
 
-/* 保养设置主列表（Qt Service） */
+/* 通用列表引擎下各多选项的文案 ID（与上面的字面量数组一一对应） */
+static const ui_settings_text_id_t s_sensitivity_text_ids[4] = {
+    UI_TEXT_SLOW, UI_TEXT_STANDARD, UI_TEXT_FAST, UI_TEXT_VERY_FAST,
+};
+static const ui_settings_text_id_t s_light_delay_text_ids[8] = {
+    UI_TEXT_OFF, UI_TEXT_DELAY_30S, UI_TEXT_DELAY_45S, UI_TEXT_DELAY_60S,
+    UI_TEXT_DELAY_90S, UI_TEXT_DELAY_120S, UI_TEXT_DELAY_150S, UI_TEXT_DELAY_180S,
+};
+static const ui_settings_text_id_t s_auto_unlock_text_ids[3] = {
+    UI_TEXT_IGN_OFF, UI_TEXT_P_SHIFT, UI_TEXT_OFF,
+};
+static const ui_settings_text_id_t s_auto_lock_text_ids[3] = {
+    UI_TEXT_SPEED, UI_TEXT_P_SHIFT, UI_TEXT_OFF,
+};
+
+/* 保养设置主列表 */
 static const char *const s_service_labels[UI_SETTINGS_SERVICE_COUNT] = {
     "OIL CHANGE", "TIRE CHANGE", "CUSTOM ITEM", "BACK",
 };
@@ -661,6 +667,16 @@ static void unit_page_style(ui_settings_page_t *page)
                            option_label(s_temp_options, TEMP_COUNT,
                                         s_settings->values.unit_temperature));
         }
+        else if(i == UNIT_ROW_FUEL) {
+            (void)snprintf(text, sizeof(text), "FUEL: %s",
+                           option_label(s_fuel_options, FUEL_COUNT,
+                                        s_settings->values.unit_fuel));
+        }
+        else if(i == UNIT_ROW_PRESSURE) {
+            (void)snprintf(text, sizeof(text), "PRESSURE: %s",
+                           option_label(s_pressure_options, PRESSURE_COUNT,
+                                        s_settings->values.unit_pressure));
+        }
         else {
             (void)snprintf(text, sizeof(text), "CONFIRM");
         }
@@ -782,18 +798,10 @@ static void chassis_page_style(ui_settings_page_t *page)
     model_render(page, UI_SETTINGS_VIEW_CHASSIS);
 }
 
-/* 车辆设置：只有灯光设置/车门/返回可用，未迁移项置灰 */
+/* 车辆设置：通用列表引擎渲染 */
 static void vehicle_page_style(ui_settings_page_t *page)
 {
-    for(uint8_t i = 0U; i < UI_SETTINGS_VEH_COUNT; ++i) {
-        if(i == UI_SETTINGS_VEH_REMOTE_START) {
-            switch_row_state(page->vehicle_rows[i],
-                             page->st.vehicle_index == i, s_vs_remote_start);
-            continue;
-        }
-        row_style(page->vehicle_rows[i], page->st.vehicle_index == i,
-                  s_veh_enabled[i]);
-    }
+    model_render(page, UI_SETTINGS_VIEW_VEHICLE);
 }
 
 /* 多选页选项表：返回选项数量 */
@@ -816,35 +824,10 @@ static const char *const *select_options(uint8_t kind, uint8_t *count)
     return s_auto_lock_options;
 }
 
-/* 详情行：左侧文字 + 右侧当前选项（Qt ItemDetails） */
-static void detail_row_state(lv_obj_t *row, bool selected, const char *text)
-{
-    lv_obj_t *state = lv_obj_get_child(row, 1);
-
-    row_style(row, selected, true);
-    if(state != NULL) {
-        ui_settings_label_set_text(state, text);
-        lv_obj_set_style_text_color(state, lv_color_hex(UI_COLOR_WHITE), 0);
-    }
-}
-
-/* 灯光设置：ON/OFF 与当前选项均只反映 MCU 0x16 回读 */
+/* 灯光设置：通用列表引擎渲染 */
 static void light_page_style(ui_settings_page_t *page)
 {
-    switch_row_state(page->light_rows[UI_SETTINGS_LIGHT_WELCOME],
-                     page->st.light_index == UI_SETTINGS_LIGHT_WELCOME,
-                     s_vs_welcome);
-    switch_row_state(page->light_rows[UI_SETTINGS_LIGHT_AUTO_INTERIOR],
-                     page->st.light_index == UI_SETTINGS_LIGHT_AUTO_INTERIOR,
-                     s_vs_interior);
-    detail_row_state(page->light_rows[UI_SETTINGS_LIGHT_SENSITIVITY],
-                     page->st.light_index == UI_SETTINGS_LIGHT_SENSITIVITY,
-                     s_sensitivity_options[s_vs_headlight_sensitivity % 4U]);
-    detail_row_state(page->light_rows[UI_SETTINGS_LIGHT_DELAY],
-                     page->st.light_index == UI_SETTINGS_LIGHT_DELAY,
-                     s_light_delay_options[s_vs_headlight_delay % 8U]);
-    row_style(page->light_rows[UI_SETTINGS_LIGHT_BACK],
-              page->st.light_index == UI_SETTINGS_LIGHT_BACK, true);
+    model_render(page, UI_SETTINGS_VIEW_LIGHT);
 }
 
 /*
@@ -853,28 +836,7 @@ static void light_page_style(ui_settings_page_t *page)
  */
 static void door_page_style(ui_settings_page_t *page)
 {
-    switch_row_state(page->door_rows[UI_SETTINGS_DOOR_HORN],
-                     page->st.door_index == UI_SETTINGS_DOOR_HORN, s_vs_horn);
-    detail_row_state(page->door_rows[UI_SETTINGS_DOOR_AUTO_UNLOCK],
-                     page->st.door_index == UI_SETTINGS_DOOR_AUTO_UNLOCK,
-                     s_auto_unlock_options[s_vs_auto_unlock % 3U]);
-    switch_row_state(page->door_rows[UI_SETTINGS_DOOR_EXTERNAL],
-                     page->st.door_index == UI_SETTINGS_DOOR_EXTERNAL,
-                     s_vs_external_doors);
-    switch_row_state(page->door_rows[UI_SETTINGS_DOOR_SINGLE_UNLOCK],
-                     page->st.door_index == UI_SETTINGS_DOOR_SINGLE_UNLOCK,
-                     s_vs_single_unlock);
-    switch_row_state(page->door_rows[UI_SETTINGS_DOOR_SMART_KEY],
-                     page->st.door_index == UI_SETTINGS_DOOR_SMART_KEY,
-                     s_vs_smart_key);
-    switch_row_state(page->door_rows[UI_SETTINGS_DOOR_SELECT_UNLOCK],
-                     page->st.door_index == UI_SETTINGS_DOOR_SELECT_UNLOCK,
-                     s_vs_select_unlock);
-    detail_row_state(page->door_rows[UI_SETTINGS_DOOR_AUTO_LOCK],
-                     page->st.door_index == UI_SETTINGS_DOOR_AUTO_LOCK,
-                     s_auto_lock_options[s_vs_auto_lock % 3U]);
-    row_style(page->door_rows[UI_SETTINGS_DOOR_BACK],
-              page->st.door_index == UI_SETTINGS_DOOR_BACK, true);
+    model_render(page, UI_SETTINGS_VIEW_DOOR);
 }
 
 /* 通用多选页：选项 + 返回，已保存项右侧标记 */
@@ -1390,32 +1352,12 @@ static bool feature_on(unsigned bit)
     return !s_settings || (s_settings->values.factory_features & (1U << bit));
 }
 
-static void feature_visibility(ui_settings_page_t *p)
-{
-    model_visibility(p);
-    lv_obj_t *rows[] = {p->vehicle_rows[5], p->door_rows[4], p->door_rows[5],
-        p->door_rows[2], p->door_rows[3], p->light_rows[2], p->light_rows[3]};
-    for(unsigned i = 0; i < sizeof(rows) / sizeof(rows[0]); ++i) {
-        if(feature_on(i + 1)) lv_obj_remove_flag(rows[i], LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(rows[i], LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
 static bool feature_selection_enabled(const ui_settings_state_t *st)
 {
     const model_page_t *model = model_find(st->view);
     if(model && (st->view != UI_SETTINGS_VIEW_ROOT ||
                  (st->root_locked && st->root_index == UI_SETTINGS_ROOT_ITINERARY)))
         return model_selection_enabled(st, model);
-    if(st->view == UI_SETTINGS_VIEW_VEHICLE && st->vehicle_index == 5) return feature_on(1);
-    if(st->view == UI_SETTINGS_VIEW_DOOR) {
-        if(st->door_index == 4) return feature_on(2);
-        if(st->door_index == 5) return feature_on(3);
-        if(st->door_index == 2) return feature_on(4);
-        if(st->door_index == 3) return feature_on(5);
-    }
-    if(st->view == UI_SETTINGS_VIEW_LIGHT && st->light_index == 2) return feature_on(6);
-    if(st->view == UI_SETTINGS_VIEW_LIGHT && st->light_index == 3) return feature_on(7);
     return true;
 }
 static void connect_rows_render(ui_settings_page_t *page, uint8_t select_index)
@@ -1441,7 +1383,7 @@ static void connect_rows_render(ui_settings_page_t *page, uint8_t select_index)
  */
 static void view_sync(ui_settings_page_t *page)
 {
-    lv_obj_t *lists[26];
+    lv_obj_t *lists[27];
     const char *title = "";
 
     lists[0] = page->mycar_list;
@@ -1470,12 +1412,13 @@ static void view_sync(ui_settings_page_t *page)
     lists[23] = page->eps_list;
     lists[24] = page->parking_list;
     lists[25] = page->chassis_list;
+    lists[26] = page->trip_stats_list;
 
     /* Only hide the previous branch when navigation changes. Hiding and showing
      * the current list on every key invalidates its entire viewport. */
     if(!page->view_ready || page->shown_view != page->st.view ||
        (page->st.view == UI_SETTINGS_VIEW_ROOT && page->shown_root != page->st.root_index)) {
-        for(uint8_t i = 0U; i < 26U; ++i)
+        for(uint8_t i = 0U; i < 27U; ++i)
             lv_obj_add_flag(lists[i], LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(page->speed_warn_list, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(page->date_list, LV_OBJ_FLAG_HIDDEN);
@@ -1570,6 +1513,10 @@ static void view_sync(ui_settings_page_t *page)
     case UI_SETTINGS_VIEW_ECO_HISTORY:
         /* 历史柱状图自带标题（Qt CentralTemplate.title“历史消耗”） */
         lv_obj_remove_flag(page->eco_hist_list, LV_OBJ_FLAG_HIDDEN);
+        break;
+    case UI_SETTINGS_VIEW_TRIP_STATS:
+        title = "ITINERARY";
+        lv_obj_remove_flag(page->trip_stats_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_ITINERARY_ASSIST:
         title = "DRIVER ASSIST";
@@ -1898,7 +1845,7 @@ void ui_settings_page_apply(ui_settings_page_t *page)
     UPDATE_VISIBLE(system_list, version_refresh);
 #undef UPDATE_VISIBLE
     list_center_current(page);
-    feature_visibility(page);
+    model_visibility(page);
     ui_settings_translate(page->root, model_language());
     lv_obj_t *details[] = {
         page->system_list, page->drv_list, page->routine_list, page->eco_list, page->drv_assist_list,
@@ -1908,6 +1855,33 @@ void ui_settings_page_apply(ui_settings_page_t *page)
     };
     for(size_t i = 0; i < sizeof(details) / sizeof(details[0]); ++i)
         detail_rows_layout(details[i]);
+}
+
+void ui_settings_page_set_trip_stats(ui_settings_page_t *page, uint32_t drive_minutes,
+                                     uint32_t distance_km, uint32_t avg_speed_kph,
+                                     bool mile)
+{
+    char value[32];
+    if(!page || !page->trip_stats_rows[0].label) return;
+    snprintf(value, sizeof(value), "%uh %um", (unsigned)(drive_minutes / 60U),
+             (unsigned)(drive_minutes % 60U));
+    ui_info_row_set_text(&page->trip_stats_rows[0], value);
+    if(mile) {
+        snprintf(value, sizeof(value), "%u mi",
+                 (unsigned)(((uint64_t)distance_km * 10U + 8U) / 16U));
+    }
+    else {
+        snprintf(value, sizeof(value), "%u km", (unsigned)distance_km);
+    }
+    ui_info_row_set_text(&page->trip_stats_rows[1], value);
+    if(mile) {
+        snprintf(value, sizeof(value), "%u mph",
+                 (unsigned)(((uint32_t)avg_speed_kph * 10U + 8U) / 16U));
+    }
+    else {
+        snprintf(value, sizeof(value), "%u km/h", (unsigned)avg_speed_kph);
+    }
+    ui_info_row_set_text(&page->trip_stats_rows[2], value);
 }
 
 /* ---------------- 设置写入 ---------------- */
@@ -1947,11 +1921,13 @@ static void apply_style(ui_settings_page_t *page)
     (void)ui_app_switch_style(desc->id);
 }
 
-/* Qt PageUnitSettings：OK 在选项间循环切换（立即改内存），确定返回 */
+/* OK 在选项间循环切换（立即改内存），确定返回 */
 static void toggle_option(uint8_t row)
 {
     uint8_t mileage = s_settings->values.unit_mileage;
     uint8_t temp = s_settings->values.unit_temperature;
+    uint8_t fuel = s_settings->values.unit_fuel;
+    uint8_t pressure = s_settings->values.unit_pressure;
 
     if(row == UNIT_ROW_MILEAGE) {
         for(uint8_t i = 0U; i < MILEAGE_COUNT; ++i) {
@@ -1969,11 +1945,27 @@ static void toggle_option(uint8_t row)
             }
         }
     }
+    else if(row == UNIT_ROW_FUEL) {
+        for(uint8_t i = 0U; i < FUEL_COUNT; ++i) {
+            if(s_fuel_options[i].value == fuel) {
+                fuel = s_fuel_options[(i + 1U) % FUEL_COUNT].value;
+                break;
+            }
+        }
+    }
+    else if(row == UNIT_ROW_PRESSURE) {
+        for(uint8_t i = 0U; i < PRESSURE_COUNT; ++i) {
+            if(s_pressure_options[i].value == pressure) {
+                pressure = s_pressure_options[(i + 1U) % PRESSURE_COUNT].value;
+                break;
+            }
+        }
+    }
     else {
         return;
     }
 
-    (void)car_settings_set_unit(s_settings, mileage, temp);
+    (void)car_settings_set_unit(s_settings, mileage, temp, fuel, pressure);
 }
 
 static void toggle_card(ui_settings_page_t *page)
@@ -2093,6 +2085,12 @@ bool ui_settings_page_back(ui_settings_page_t *page)
         st->root_locked = true;
         st->info_index = UI_SETTINGS_INFO_DRIVING;
         break;
+    case UI_SETTINGS_VIEW_TRIP_STATS:
+        st->view = UI_SETTINGS_VIEW_ROOT;
+        st->root_locked = true;
+        st->root_index = UI_SETTINGS_ROOT_ITINERARY;
+        st->it_index = ui_settings_menu_index(UI_SETTINGS_MENU_ITINERARY, UI_SETTINGS_IT_TRIP);
+        break;
     case UI_SETTINGS_VIEW_DRIVING_ASSIST:
         st->driving_assist_index = NONE;
         st->assist_index = model_parent_item(model_find(UI_SETTINGS_VIEW_ITINERARY_ASSIST), st->view);
@@ -2122,31 +2120,31 @@ bool ui_settings_page_back(ui_settings_page_t *page)
     case UI_SETTINGS_VIEW_LIGHT:
         /* 返回车辆设置，焦点回到 LIGHT SETTINGS */
         st->light_index = NONE;
-        st->vehicle_index = UI_SETTINGS_VEH_LIGHT;
+        st->vehicle_index = ui_settings_menu_index(UI_SETTINGS_MENU_VEHICLE, UI_SETTINGS_VEH_LIGHT);
         st->view = UI_SETTINGS_VIEW_VEHICLE;
         break;
     case UI_SETTINGS_VIEW_DOOR:
         /* 返回车辆设置，焦点回到 DOORS */
         st->door_index = NONE;
-        st->vehicle_index = UI_SETTINGS_VEH_DOOR;
+        st->vehicle_index = ui_settings_menu_index(UI_SETTINGS_MENU_VEHICLE, UI_SETTINGS_VEH_DOOR);
         st->view = UI_SETTINGS_VIEW_VEHICLE;
         break;
     case UI_SETTINGS_VIEW_TURN:
         /* 返回车辆设置，焦点回到 TURN LIGHT */
         st->turn_index = NONE;
-        st->vehicle_index = UI_SETTINGS_VEH_TURN;
+        st->vehicle_index = ui_settings_menu_index(UI_SETTINGS_MENU_VEHICLE, UI_SETTINGS_VEH_TURN);
         st->view = UI_SETTINGS_VIEW_VEHICLE;
         break;
     case UI_SETTINGS_VIEW_WIPER:
         /* 返回车辆设置，焦点回到 WIPER */
         st->wiper_index = NONE;
-        st->vehicle_index = UI_SETTINGS_VEH_WIPER;
+        st->vehicle_index = ui_settings_menu_index(UI_SETTINGS_MENU_VEHICLE, UI_SETTINGS_VEH_WIPER);
         st->view = UI_SETTINGS_VIEW_VEHICLE;
         break;
     case UI_SETTINGS_VIEW_SERVICE:
         /* 返回车辆设置，焦点回到 SERVICE */
         st->service_index = NONE;
-        st->vehicle_index = UI_SETTINGS_VEH_SERVICE;
+        st->vehicle_index = ui_settings_menu_index(UI_SETTINGS_MENU_VEHICLE, UI_SETTINGS_VEH_SERVICE);
         st->view = UI_SETTINGS_VIEW_VEHICLE;
         break;
     case UI_SETTINGS_VIEW_SERVICE_ITEM:
@@ -2168,13 +2166,15 @@ bool ui_settings_page_back(ui_settings_page_t *page)
             st->system_index = 5U;
         }
         else if(st->select_kind == UI_SETTINGS_SELECT_AUTO_LOCK) {
-            st->door_index = UI_SETTINGS_DOOR_AUTO_LOCK;
+            st->door_index = ui_settings_menu_index(UI_SETTINGS_MENU_DOOR, UI_SETTINGS_DOOR_AUTO_LOCK);
             st->view = UI_SETTINGS_VIEW_DOOR;
         }
         else {
-            st->light_index = (st->select_kind == UI_SETTINGS_SELECT_SENSITIVITY)
-                                  ? UI_SETTINGS_LIGHT_SENSITIVITY
-                                  : UI_SETTINGS_LIGHT_DELAY;
+            st->light_index = ui_settings_menu_index(
+                UI_SETTINGS_MENU_LIGHT,
+                (st->select_kind == UI_SETTINGS_SELECT_SENSITIVITY)
+                    ? UI_SETTINGS_LIGHT_SENSITIVITY
+                    : UI_SETTINGS_LIGHT_DELAY);
             st->view = UI_SETTINGS_VIEW_LIGHT;
         }
         break;
@@ -2334,9 +2334,9 @@ static void info_step(ui_settings_state_t *st, int8_t step)
                                      (int32_t)UI_SETTINGS_INFO_COUNT);
 }
 
-/* Qt DrivingHelp 的 sendLightset：只发 0x16 SetGet，不在本地翻转 */
+/* DrivingHelp 的 sendLightset：只发 0x16 SetGet，不在本地翻转 */
 
-/* Qt sendLightset：车辆设置项只发 0x16 SetGet，显示等 0x86 回读 */
+/* sendLightset：车辆设置项只发 0x16 SetGet，显示等 0x86 回读 */
 static void vehicle_send(uint8_t index, uint8_t status)
 {
     car_cmd_t cmd;
@@ -2349,51 +2349,7 @@ static void vehicle_send(uint8_t index, uint8_t status)
     }
 }
 
-static bool veh_enabled(uint8_t index)
-{
-    return (index < UI_SETTINGS_VEH_COUNT) && s_veh_enabled[index];
-}
-
-/* 车辆设置：跳过置灰的未迁移项 */
-static void veh_step(ui_settings_state_t *st, int8_t step)
-{
-    uint8_t index = st->vehicle_index;
-    uint8_t i;
-
-    if(index == NONE) {
-        index = (step > 0) ? (uint8_t)(UI_SETTINGS_VEH_COUNT - 1U) : 0U;
-    }
-
-    for(i = 0U; i < UI_SETTINGS_VEH_COUNT; ++i) {
-        index = (uint8_t)(((int32_t)index + step +
-                           (int32_t)UI_SETTINGS_VEH_COUNT) %
-                          (int32_t)UI_SETTINGS_VEH_COUNT);
-        if(veh_enabled(index)) {
-            break;
-        }
-    }
-
-    st->vehicle_index = index;
-}
-
-/* 灯光设置/车门设置都是 3 行循环 */
-static void light_step(ui_settings_state_t *st, int8_t step)
-{
-    st->light_index = (st->light_index == NONE)
-                          ? ((step > 0) ? 0U : (uint8_t)(UI_SETTINGS_LIGHT_COUNT - 1U))
-                          : (uint8_t)(((int32_t)st->light_index + step +
-                                       (int32_t)UI_SETTINGS_LIGHT_COUNT) %
-                                      (int32_t)UI_SETTINGS_LIGHT_COUNT);
-}
-
-static void door_step(ui_settings_state_t *st, int8_t step)
-{
-    st->door_index = (st->door_index == NONE)
-                         ? ((step > 0) ? 0U : (uint8_t)(UI_SETTINGS_DOOR_COUNT - 1U))
-                         : (uint8_t)(((int32_t)st->door_index + step +
-                                      (int32_t)UI_SETTINGS_DOOR_COUNT) %
-                                     (int32_t)UI_SETTINGS_DOOR_COUNT);
-}
+/* 灯光设置/车门设置仍由通用列表引擎处理上下键 */
 
 
 
@@ -2466,170 +2422,22 @@ static bool handle_driving_assist_key(ui_settings_page_t *page, uint8_t code)
     return model_key(page, code);
 }
 
-/* 车辆设置：灯光设置/车门进入下一级，返回行程资讯列表 */
+/* 车辆设置：灯光/车门/转向灯/雨刷/保养进入下一级，远程启动按回读取反 */
 static bool handle_vehicle_key(ui_settings_page_t *page, uint8_t code)
 {
-    ui_settings_state_t *st = &page->st;
-
-    switch(code) {
-    case UI_KEY_UP:
-        veh_step(st, -1);
-        break;
-    case UI_KEY_DOWN:
-        veh_step(st, 1);
-        break;
-    case UI_KEY_OK:
-        if(st->vehicle_index == NONE) {
-            st->vehicle_index = UI_SETTINGS_VEH_LIGHT;
-            break;
-        }
-        if(st->vehicle_index == UI_SETTINGS_VEH_BACK) {
-            st->vehicle_index = NONE;
-            st->root_locked = true;
-            st->it_index = model_parent_item(model_find(UI_SETTINGS_VIEW_ROOT), UI_SETTINGS_VIEW_VEHICLE);
-            st->view = UI_SETTINGS_VIEW_ROOT;
-        }
-        else if(st->vehicle_index == UI_SETTINGS_VEH_LIGHT) {
-            /* Qt CarSettings → LightSettings */
-            st->light_index = NONE;
-            st->view = UI_SETTINGS_VIEW_LIGHT;
-        }
-        else if(st->vehicle_index == UI_SETTINGS_VEH_DOOR) {
-            /* Qt CarSettings → DoorSetting */
-            st->door_index = NONE;
-            st->view = UI_SETTINGS_VIEW_DOOR;
-        }
-        else if(st->vehicle_index == UI_SETTINGS_VEH_TURN) {
-            /* Qt CarSettings → TurnLightSet */
-            st->turn_index = NONE;
-            st->view = UI_SETTINGS_VIEW_TURN;
-        }
-        else if(st->vehicle_index == UI_SETTINGS_VEH_WIPER) {
-            /* Qt CarSettings → WiperSet */
-            st->wiper_index = NONE;
-            st->view = UI_SETTINGS_VIEW_WIPER;
-        }
-        else if(st->vehicle_index == UI_SETTINGS_VEH_SERVICE) {
-            /* Qt CarSettings → Service */
-            st->service_index = NONE;
-            st->view = UI_SETTINGS_VIEW_SERVICE;
-        }
-        else if(st->vehicle_index == UI_SETTINGS_VEH_REMOTE_START) {
-            /* Qt CarSettings 顶部列表的远程启动发动机，0x16 index 23 */
-            vehicle_send(23U, s_vs_remote_start ? 0U : 1U);
-        }
-        break;
-    default:
-        return false;
-    }
-
-    return true;
+    return model_key(page, code);
 }
 
-/* 灯光设置：OK 按 MCU 回读值取反下发 0x16，显示等 0x86 回读 */
+/* 灯光设置：开关与多选入口均由通用列表引擎处理 */
 static bool handle_light_key(ui_settings_page_t *page, uint8_t code)
 {
-    ui_settings_state_t *st = &page->st;
-
-    switch(code) {
-    case UI_KEY_UP:
-        light_step(st, -1);
-        break;
-    case UI_KEY_DOWN:
-        light_step(st, 1);
-        break;
-    case UI_KEY_OK:
-        if(st->light_index == NONE) {
-            st->light_index = UI_SETTINGS_LIGHT_WELCOME;
-        }
-        else if(st->light_index == UI_SETTINGS_LIGHT_BACK) {
-            st->light_index = NONE;
-            st->vehicle_index = UI_SETTINGS_VEH_LIGHT;
-            st->view = UI_SETTINGS_VIEW_VEHICLE;
-        }
-        else if(st->light_index == UI_SETTINGS_LIGHT_WELCOME) {
-            vehicle_send(10U, s_vs_welcome ? 0U : 1U);
-        }
-        else if(st->light_index == UI_SETTINGS_LIGHT_AUTO_INTERIOR) {
-            vehicle_send(11U, s_vs_interior ? 0U : 1U);
-        }
-        else if(st->light_index == UI_SETTINGS_LIGHT_SENSITIVITY) {
-            /* Qt PageListSelect，4 个选项 -> 扩展 control 2 */
-            st->select_kind = UI_SETTINGS_SELECT_SENSITIVITY;
-            st->select_saved_index = s_vs_headlight_sensitivity;
-            st->select_index = s_vs_headlight_sensitivity;
-            st->view = UI_SETTINGS_VIEW_SELECT;
-        }
-        else if(st->light_index == UI_SETTINGS_LIGHT_DELAY) {
-            /* Qt PageListSelect，8 个选项 -> 扩展 control 1 */
-            st->select_kind = UI_SETTINGS_SELECT_DELAY;
-            st->select_saved_index = s_vs_headlight_delay;
-            st->select_index = s_vs_headlight_delay;
-            st->view = UI_SETTINGS_VIEW_SELECT;
-        }
-        break;
-    default:
-        return false;
-    }
-
-    return true;
+    return model_key(page, code);
 }
 
-/*
- * 车门设置：开关项取反下发；自动解锁按 3 个选项循环，
- * 自动上锁进入通用多选页（对齐 Qt PageListSelect）。
- */
+/* 车门设置：开关、循环选项和多选入口均由通用列表引擎处理 */
 static bool handle_door_key(ui_settings_page_t *page, uint8_t code)
 {
-    ui_settings_state_t *st = &page->st;
-
-    switch(code) {
-    case UI_KEY_UP:
-        door_step(st, -1);
-        break;
-    case UI_KEY_DOWN:
-        door_step(st, 1);
-        break;
-    case UI_KEY_OK:
-        if(st->door_index == NONE) {
-            st->door_index = UI_SETTINGS_DOOR_HORN;
-        }
-        else if(st->door_index == UI_SETTINGS_DOOR_BACK) {
-            st->door_index = NONE;
-            st->vehicle_index = UI_SETTINGS_VEH_DOOR;
-            st->view = UI_SETTINGS_VIEW_VEHICLE;
-        }
-        else if(st->door_index == UI_SETTINGS_DOOR_HORN) {
-            vehicle_send(15U, s_vs_horn ? 0U : 1U);
-        }
-        else if(st->door_index == UI_SETTINGS_DOOR_AUTO_UNLOCK) {
-            vehicle_send(16U, (uint8_t)((s_vs_auto_unlock + 1U) % 3U));
-        }
-        else if(st->door_index == UI_SETTINGS_DOOR_EXTERNAL) {
-            vehicle_send(13U, s_vs_external_doors ? 0U : 1U);
-        }
-        else if(st->door_index == UI_SETTINGS_DOOR_SINGLE_UNLOCK) {
-            vehicle_send(14U, s_vs_single_unlock ? 0U : 1U);
-        }
-        else if(st->door_index == UI_SETTINGS_DOOR_SMART_KEY) {
-            vehicle_send(24U, s_vs_smart_key ? 0U : 1U);
-        }
-        else if(st->door_index == UI_SETTINGS_DOOR_SELECT_UNLOCK) {
-            vehicle_send(25U, s_vs_select_unlock ? 0U : 1U);
-        }
-        else if(st->door_index == UI_SETTINGS_DOOR_AUTO_LOCK) {
-            /* Qt PageListSelect，3 个选项 -> index 28 */
-            st->select_kind = UI_SETTINGS_SELECT_AUTO_LOCK;
-            st->select_saved_index = s_vs_auto_lock;
-            st->select_index = s_vs_auto_lock;
-            st->view = UI_SETTINGS_VIEW_SELECT;
-        }
-        break;
-    default:
-        return false;
-    }
-
-    return true;
+    return model_key(page, code);
 }
 
 /* 多选确认：灵敏度/延时走扩展帧，自动上锁走 index 28 */
@@ -2687,14 +2495,15 @@ static bool handle_select_key(ui_settings_page_t *page, uint8_t code)
                 st->system_index = 5U;
             }
             else if(st->select_kind == UI_SETTINGS_SELECT_AUTO_LOCK) {
-                st->door_index = UI_SETTINGS_DOOR_AUTO_LOCK;
+                st->door_index = ui_settings_menu_index(UI_SETTINGS_MENU_DOOR, UI_SETTINGS_DOOR_AUTO_LOCK);
                 st->view = UI_SETTINGS_VIEW_DOOR;
             }
             else {
-                st->light_index =
+                st->light_index = ui_settings_menu_index(
+                    UI_SETTINGS_MENU_LIGHT,
                     (st->select_kind == UI_SETTINGS_SELECT_SENSITIVITY)
                         ? UI_SETTINGS_LIGHT_SENSITIVITY
-                        : UI_SETTINGS_LIGHT_DELAY;
+                        : UI_SETTINGS_LIGHT_DELAY);
                 st->view = UI_SETTINGS_VIEW_LIGHT;
             }
         }
@@ -2749,7 +2558,7 @@ static bool handle_service_key(ui_settings_page_t *page, uint8_t code)
         }
         else if(st->service_index == UI_SETTINGS_SERVICE_BACK) {
             st->service_index = NONE;
-            st->vehicle_index = UI_SETTINGS_VEH_SERVICE;
+            st->vehicle_index = ui_settings_menu_index(UI_SETTINGS_MENU_VEHICLE, UI_SETTINGS_VEH_SERVICE);
             st->view = UI_SETTINGS_VIEW_VEHICLE;
         }
         else if(st->service_index <= UI_SETTINGS_SERVICE_CUSTOM) {
@@ -3643,6 +3452,17 @@ bool ui_settings_page_key(ui_settings_page_t *page, const ui_key_event_t *evt)
     case UI_SETTINGS_VIEW_CENTER_CARDS:
         handled = handle_card_key(page, evt->code);
         break;
+    case UI_SETTINGS_VIEW_TRIP_STATS:
+        if(evt->code == UI_KEY_OK) {
+            car_cmd_t cmd;
+            bool mile = s_settings &&
+                        s_settings->values.unit_mileage == CAR_UNIT_IMPERIAL;
+            ui_settings_page_set_trip_stats(page, 0U, 0U, 0U, mile);
+            if(s_cmd_cb && car_cmd_reset_trip_stats(&cmd)) s_cmd_cb(&cmd);
+        }
+        (void)ui_settings_page_back(page);
+        handled = true;
+        break;
     case UI_SETTINGS_VIEW_DRIVING_INFO:
         handled = handle_driving_info_key(page, evt->code);
         break;
@@ -4090,20 +3910,6 @@ void ui_settings_page_set_service(ui_settings_page_t *page,
     }
 }
 
-void ui_settings_page_set_pending(ui_settings_page_t *page, bool pending)
-{
-    if(page == NULL || page->pending_hint == NULL) {
-        return;
-    }
-
-    if(pending) {
-        lv_obj_remove_flag(page->pending_hint, LV_OBJ_FLAG_HIDDEN);
-    }
-    else {
-        lv_obj_add_flag(page->pending_hint, LV_OBJ_FLAG_HIDDEN);
-    }
-}
-
 void ui_settings_page_set_active(ui_settings_page_t *page, bool active)
 {
     if(page == NULL || page->root == NULL) {
@@ -4336,6 +4142,31 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
     if(!model_create(page, UI_SETTINGS_VIEW_ROOT)) { ui_settings_page_destroy(page); return false; }
     if(!model_create(page, UI_SETTINGS_VIEW_ITINERARY_ASSIST)) { ui_settings_page_destroy(page); return false; }
 
+    /* Qt PageItinerary CentralTemplate content. */
+    page->trip_stats_list = make_list(page->body);
+    {
+        static const void *const icons[] = {
+            UI_IMG("material2/MenuItem/clock.png"),
+            UI_IMG("material2/MenuItem/kilometer.png"),
+            UI_IMG("material2/MenuItem/gauge.png"),
+        };
+        lv_obj_t *column = ui_blank_container(page->trip_stats_list);
+        lv_obj_t *hint;
+        lv_obj_set_size(column, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_flex_flow(column, LV_FLEX_FLOW_COLUMN);
+        lv_obj_set_style_pad_row(column, 16, 0);
+        lv_obj_set_flex_align(column, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                              LV_FLEX_ALIGN_CENTER);
+        for(i = 0U; i < 3U; ++i) {
+            (void)ui_info_row_create(&page->trip_stats_rows[i], column,
+                                     icons[i], 68, 54, 12, UI_GEELY(27));
+        }
+        lv_obj_align(column, LV_ALIGN_CENTER, 0, 0);
+        hint = make_label(page->trip_stats_list, "PRESS OK TO RESET", UI_TEXT(22),
+                          UI_COLOR_WHITE);
+        lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -12);
+    }
+
     /* 超速预警值：百/十/个位编辑，按键确认后下发 MCU。 */
     page->speed_warn_list = make_list(page->body);
     {
@@ -4369,67 +4200,14 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
     /* 底盘控制：主动弯道控制 / 主动发动机制动 + 返回 */
     if(!model_create(page, UI_SETTINGS_VIEW_CHASSIS)) { ui_settings_page_destroy(page); return false; }
 
-    /* 车辆设置：灯光设置 / 车门 / 返回（行高 60） */
-    page->vehicle_list = make_list(page->body);
-    for(i = 0U; i < UI_SETTINGS_VEH_COUNT; ++i) {
-        lv_obj_t *row = make_row(page->vehicle_list, LIST_X,
-                                 ROW_H * (int32_t)i, LIST_W, ROW_H,
-                                 s_veh_labels[i]);
+    /* 车辆设置：灯光 / 转向灯 / 车门 / 雨刷 / 保养 / 远程启动 + 返回 */
+    if(!model_create(page, UI_SETTINGS_VIEW_VEHICLE)) { ui_settings_page_destroy(page); return false; }
 
-        if(i == UI_SETTINGS_VEH_REMOTE_START) {
-            lv_obj_t *label = lv_obj_get_child(row, 0);
-            lv_obj_t *state = make_label(row, "OFF", UI_FONT_LG, UI_COLOR_WHITE);
+    /* 灯光设置：迎宾灯 / 室内自动点灯 / 灵敏度 / 延时 + 返回 */
+    if(!model_create(page, UI_SETTINGS_VIEW_LIGHT)) { ui_settings_page_destroy(page); return false; }
 
-            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
-            lv_obj_set_width(label, LIST_W - ROW_OFFSET_X - 60);
-            lv_obj_set_pos(label, ROW_OFFSET_X,
-                           (ROW_H - lv_font_get_line_height(UI_FONT_LG)) / 2);
-            lv_obj_align(state, LV_ALIGN_RIGHT_MID, -20, 0);
-        }
-        page->vehicle_rows[i] = row;
-    }
-
-    /* 灯光设置：迎宾灯 / 室内自动点灯 ON/OFF + 返回 */
-    page->light_list = make_list(page->body);
-    for(i = 0U; i < UI_SETTINGS_LIGHT_COUNT; ++i) {
-        lv_obj_t *row = make_row(page->light_list, LIST_X,
-                                 UNIT_ROW_H * (int32_t)i, LIST_W, UNIT_ROW_H,
-                                 s_light_labels[i]);
-
-        if(i != UI_SETTINGS_LIGHT_BACK) {
-            lv_obj_t *label = lv_obj_get_child(row, 0);
-            lv_obj_t *state = make_label(row, "ON", UI_FONT_LG, UI_COLOR_WHITE);
-
-            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
-            lv_obj_set_width(label, LIST_W - ROW_OFFSET_X - 60);
-            lv_obj_set_pos(label, ROW_OFFSET_X,
-                           (UNIT_ROW_H - lv_font_get_line_height(UI_FONT_LG)) / 2);
-            lv_obj_align(state, LV_ALIGN_RIGHT_MID, -20, 0);
-        }
-
-        page->light_rows[i] = row;
-    }
-
-    /* 车门设置：喇叭响应 ON/OFF、车门自动解锁选项 + 返回 */
-    page->door_list = make_list(page->body);
-    for(i = 0U; i < UI_SETTINGS_DOOR_COUNT; ++i) {
-        lv_obj_t *row = make_row(page->door_list, LIST_X,
-                                 UNIT_ROW_H * (int32_t)i, LIST_W, UNIT_ROW_H,
-                                 s_door_labels[i]);
-
-        if(i != UI_SETTINGS_DOOR_BACK) {
-            lv_obj_t *label = lv_obj_get_child(row, 0);
-            lv_obj_t *state = make_label(row, "ON", UI_FONT_LG, UI_COLOR_WHITE);
-
-            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_LEFT, 0);
-            lv_obj_set_width(label, LIST_W - ROW_OFFSET_X - 60);
-            lv_obj_set_pos(label, ROW_OFFSET_X,
-                           (UNIT_ROW_H - lv_font_get_line_height(UI_FONT_LG)) / 2);
-            lv_obj_align(state, LV_ALIGN_RIGHT_MID, -20, 0);
-        }
-
-        page->door_rows[i] = row;
-    }
+    /* 车门设置：喇叭响应 / 自动解锁 / 外部车门 / 单车门解锁 / 智能钥匙 / 选择解锁 / 自动上锁 + 返回 */
+    if(!model_create(page, UI_SETTINGS_VIEW_DOOR)) { ui_settings_page_destroy(page); return false; }
 
     /* 转向灯：变更车道闪灯 3 次 ON/OFF + 返回 */
     if(!model_create(page, UI_SETTINGS_VIEW_TURN)) { ui_settings_page_destroy(page); return false; }
@@ -4506,14 +4284,6 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
         lv_obj_align(mark, LV_ALIGN_RIGHT_MID, -20, 0);
         page->select_rows[i] = row;
     }
-
-    /* 底部提示：改动先留在内存，ACC 关闭时统一写入 */
-    page->pending_hint = make_label(page->root, "CHANGES SAVED ON ACC OFF",
-                                    UI_FONT_SM, COLOR_GRAY);
-    lv_obj_set_width(page->pending_hint, SETTINGS_W);
-    lv_obj_set_style_text_align(page->pending_hint, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(page->pending_hint, LV_ALIGN_BOTTOM_MID, 0, -8);
-    lv_obj_add_flag(page->pending_hint, LV_OBJ_FLAG_HIDDEN);
 
     ui_settings_state_init(&page->st);
     ui_settings_page_apply(page);

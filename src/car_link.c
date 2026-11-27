@@ -334,7 +334,11 @@ static void link_pump_impl(car_link_t *link, int timeout_ms)
     /* 4. 一次性提交，UI 只会看到"已完整解码"的状态 */
     link_commit(link);
 }
-
+/**
+ * @brief 处理数据接收和发送
+ * @param link 链接
+ * @param timeout_ms 超时时间，毫秒
+ */
 void car_link_pump(car_link_t *link, int timeout_ms)
 {
     if(link == NULL || !link->running) {

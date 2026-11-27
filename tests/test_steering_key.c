@@ -89,6 +89,7 @@ static lv_obj_t *find_child_by_rect(lv_obj_t *parent, int32_t x, int32_t y,
 /* 当前可见中心卡片的序号（隐藏的卡片尺寸为 0，不算） */
 static int visible_card_index(lv_obj_t *stack)
 {
+    lv_obj_update_layout(stack);
     for(int32_t i = 0; i >= 0; ++i) {
         lv_obj_t *card = lv_obj_get_child(stack, i);
 
@@ -134,14 +135,10 @@ static void enter_itinerary_vehicle(void)
     root_move_to(ROOT_ITINERARY_INDEX);
     push_key(23U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
-    const ui_settings_menu_t *menu = ui_settings_menu_get(UI_SETTINGS_MENU_ITINERARY);
     uint8_t target = ui_settings_menu_index(UI_SETTINGS_MENU_ITINERARY, UI_SETTINGS_IT_VEHICLE);
     CHECK(target != UI_SETTINGS_MENU_INDEX_NONE);
     if(target == UI_SETTINGS_MENU_INDEX_NONE) return;
-    bool first = true;
-    for(uint8_t row = 0; row <= target; ++row) {
-        if(menu->items[row] == UI_SETTINGS_IT_TRIP) continue;
-        if(first) { first = false; continue; }
+    for(uint8_t row = 1; row <= target; ++row) {
         push_key(20U, 1U);
         CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
     }
@@ -715,10 +712,70 @@ static void test_style_switch_key(void)
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
     CHECK(ctx.style_switch);
     CHECK(!ctx.nav_home);
-    /* Forester 目前只迁移了 Style1：general1 属于 PublicUi，不得被选到 */
+    CHECK(strcmp(ui_app_current_style()->id, "general12") == 0);
+    push_key(31U, 1U);
+    CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
     CHECK(strcmp(ui_app_current_style()->id, "forester1") == 0);
 
     teardown_forester();
+}
+
+static void sweep_test_flush(lv_display_t *display, const lv_area_t *area, uint8_t *pixels)
+{
+    (void)area;
+    (void)pixels;
+    lv_display_flush_ready(display);
+}
+
+static void test_general12_needle_sweep(void)
+{
+    /* The sweep starts when the first frame has actually flushed. */
+    static uint32_t pixels[1920 * 64];
+    lv_display_t *previous = lv_display_get_default();
+    lv_display_t *display = lv_display_create(1920, 720);
+    lv_display_set_default(display);
+    lv_display_set_color_format(display, LV_COLOR_FORMAT_XRGB8888);
+    lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, sweep_test_flush);
+
+    setup_forester();
+    car_state_view_t view = {.has_data = true};
+    car_state_init(&view.state);
+    view.state.speed_rpm.valid = true;
+    view.state.speed_rpm.engine_rpm = 3200;
+    ui_app_apply(&view);
+    CHECK(ui_app_set_style("general12"));
+    lv_refr_now(display);
+    lv_obj_t *normal = lv_obj_get_child(ui_app_current_root(), 0);
+    lv_obj_t *dial = find_child_by_rect(normal, 590, 53, 740, 610);
+    lv_obj_t *arc = dial ? find_child_by_rect(dial, 2, 0, 736, 736) : NULL;
+    lv_obj_t *needle = dial ? find_child_by_rect(dial, 367, 9, 6, 152) : NULL;
+    CHECK(arc && needle);
+    if(arc && needle) {
+        CHECK(lv_image_get_rotation(needle) == 2400 && lv_arc_get_angle_end(arc) == 0);
+        lv_tick_inc(400);
+        lv_anim_refr_now();
+        CHECK(lv_arc_get_angle_end(arc) > 0 && lv_arc_get_angle_end(arc) < 240);
+        lv_tick_inc(400);
+        lv_anim_refr_now();
+        CHECK(lv_image_get_rotation(needle) == 1200 && lv_arc_get_angle_end(arc) == 240);
+        lv_tick_inc(400);
+        lv_anim_refr_now();
+        CHECK(lv_arc_get_angle_end(arc) > 96 && lv_arc_get_angle_end(arc) < 240);
+        view.state.speed_rpm.engine_rpm = 3400;
+        ui_app_apply(&view);
+        lv_tick_inc(400);
+        lv_anim_refr_now();
+        CHECK(lv_image_get_rotation(needle) == 3420 && lv_arc_get_angle_end(arc) == 102);
+        view.state.speed_rpm.engine_rpm = 4000;
+        ui_app_apply(&view);
+        lv_tick_inc(150);
+        lv_anim_refr_now();
+        CHECK(lv_image_get_rotation(needle) == 0 && lv_arc_get_angle_end(arc) == 120);
+    }
+    teardown_forester();
+    lv_display_set_default(previous);
+    lv_display_delete(display);
 }
 
 /* 风格列表只含当前车型的可用样式（Qt PageMyCarStyle） */
@@ -726,15 +783,19 @@ static void test_style_options_per_vehicle(void)
 {
     setup_forester();
 
-    CHECK(ui_app_style_option_count() == 1U);
+    CHECK(ui_app_style_option_count() == 2U);
     CHECK(ui_app_style_option_at(0U) != NULL);
     CHECK(strcmp(ui_app_style_option_at(0U)->id, "forester1") == 0);
-    CHECK(ui_style_vehicle_count("subaru_forester") == 1U);
+    CHECK(strcmp(ui_app_style_option_at(1U)->id, "general12") == 0);
+    CHECK(ui_style_vehicle_count("subaru_forester") == 2U);
     CHECK(ui_style_vehicle_count("public_ui") == 1U);
     CHECK(ui_style_default() != NULL);
+    CHECK(strcmp(ui_style_default()->id, "forester1") == 0);
+    CHECK(ui_app_style_option_at(2U) == NULL);
 
-    /* 同一车型没有第二个样式：31 不改变当前样式 */
-    CHECK(!ui_app_style_switch_next());
+    CHECK(ui_app_style_switch_next());
+    CHECK(strcmp(ui_app_current_style()->id, "general12") == 0);
+    CHECK(ui_app_style_switch_next());
     CHECK(strcmp(ui_app_current_style()->id, "forester1") == 0);
 
     teardown_forester();
@@ -768,6 +829,29 @@ static void apply_vehicle_settings(const car_vehicle_setting_t *vs)
     ui_app_apply(&view);
 }
 
+static void test_style_settings_selection(void)
+{
+    setup_forester();
+    CHECK(ui_app_settings_root() == NULL);
+    push_key(23U, 1U);
+    CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
+    lv_obj_t *menu = ui_app_settings_root();
+    CHECK(menu != NULL);
+    enter_mycar();
+    push_key(23U, 1U); /* open the style list */
+    CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
+    push_key(20U, 1U);
+    CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
+    push_key(23U, 1U); /* select GeneralUi12 */
+    CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
+    CHECK(strcmp(s_settings.values.dial_style, "general12") == 0);
+    CHECK(strcmp(ui_app_current_style()->id, "general12") == 0);
+    ui_app_settings_close();
+    ui_app_settings_open();
+    CHECK(ui_app_settings_root() == menu);
+    teardown_forester();
+}
+
 static void test_style_switch_persists_and_refreshes(void)
 {
     static const uint8_t expected[] = {
@@ -782,10 +866,10 @@ static void test_style_switch_persists_and_refreshes(void)
     CHECK(ui_app_switch_style("forester1"));
     CHECK(s_cmd_count == 0U);
 
-    /* 用占位样式验证真实切换路径（完成后回到 Forester） */
-    CHECK(ui_app_switch_style("general1"));
-    CHECK(strcmp(ui_app_current_style()->id, "general1") == 0);
-    CHECK(strcmp(s_settings.values.dial_style, "general1") == 0);
+    /* 切到第二套表盘时保存配置并重新取数。 */
+    CHECK(ui_app_switch_style("general12"));
+    CHECK(strcmp(ui_app_current_style()->id, "general12") == 0);
+    CHECK(strcmp(s_settings.values.dial_style, "general12") == 0);
     CHECK(s_cmd_count == sizeof(expected) / sizeof(expected[0]));
     for(size_t i = 0U; i < s_cmd_count && i < sizeof(expected); ++i) {
         CHECK(s_cmd_ids[i] == expected[i]);
@@ -1980,7 +2064,9 @@ int main(void)
     test_long_press_maps_left_right();
     test_held_repeat();
     test_style_switch_key();
+    test_general12_needle_sweep();
     test_style_options_per_vehicle();
+    test_style_settings_selection();
     test_style_switch_persists_and_refreshes();
     test_settings_vehicle_light();
     test_settings_vehicle_turn_wiper();

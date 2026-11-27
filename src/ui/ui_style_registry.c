@@ -18,6 +18,7 @@
 static const ui_style_desc_t s_styles[] = {
     { "forester1", "SubaruForester1", "subaru_forester", true,
       &page_subaru_forester1_vtbl },
+    { "general12", "GeneralUi12", "subaru_forester", true, &page_general12_vtbl },
     { "general1", "GeneralUi1", "public_ui", true, &page_general1_vtbl },
 };
 

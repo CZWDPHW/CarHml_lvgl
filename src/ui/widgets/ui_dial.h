@@ -28,11 +28,23 @@ typedef struct {
 } ui_dial_label_t;
 
 typedef struct {
+    void *page;
+    lv_anim_exec_xcb_t update;
+    bool active;
+} ui_dial_sweep_t;
+
+typedef struct {
     lv_obj_t *root;     /* 表盘容器，尺寸为 size×size */
     lv_obj_t *needle;   /* 指针图片，轴心在表盘中心 */
     int32_t size;       /* 表盘边长，需与底图一致 */
     int32_t target_angle; /* 有符号目标角度，不随图片角度取模 */
+    const ui_dial_sweep_t *sweep; /* Optional shared entry animation driving this needle. */
 } ui_dial_t;
+
+/* Start after the first complete frame. Progress is 0..1000 outward, 1000..2000 back. */
+void ui_dial_sweep_arm(ui_dial_sweep_t *sweep, lv_display_t *display, void *page, lv_anim_exec_xcb_t update);
+void ui_dial_sweep_cancel(ui_dial_sweep_t *sweep, lv_display_t *display);
+int32_t ui_dial_sweep_value(int32_t progress, int32_t maximum, int32_t live);
 
 /*
  * 创建表盘：

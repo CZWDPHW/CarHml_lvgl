@@ -43,6 +43,13 @@ bool car_decode_init(const uint8_t *data, uint16_t len, car_state_t *state)
     return true;
 }
 
+/**
+ * @brief 解码警告数据
+ * @param data 数据指针
+ * @param len 数据长度
+ * @param state 状态指针
+ * @return bool 解码是否成功
+ */
 bool car_decode_warnings(const uint8_t *data, uint16_t len, car_state_t *state)
 {
     if(data == NULL || len == 0 || data[0] > (uint8_t)CAR_WARN_BLINK_SLOW) {
@@ -409,18 +416,21 @@ bool car_decode_high_func(const uint8_t *data, uint16_t len, car_state_t *state)
             (data[9] & 0x80U) ? (int16_t)(-(int)rd_u16(data + 9))
                               : (int16_t)rd_u16(data + 9);
     }
-    else if(data[0] == 0x86U && len >= 2) {
+    else if(data[0] == 0x86U) {
         /*
-         * Qt QashqaiSet 设置项回读：
-         *   len == 3 且 data[2] == 0 -> 压缩编码，index = data[1] & 0x3F，
-         *   status = (data[1] >> 6) & 0x03，status == 1 表示开。
-         *   本工程保存 index 1~3 驾驶辅助、9 电动助力转向，
-         *   4~8/17~19/26/27 驻车辅助与底盘控制，
-         *   10~16/20~25/28/29 车辆设置。
+         * Qt advance_parse.cpp HighFuncHandle / QashqaiSet：
+         *   len < 2 -> 忽略；
+         *   len == 3 且 data[2] == 0 -> 压缩 ack，index = data[1] & 0x3F，
+         *   status = (data[1] >> 6) & 0x03，index 1~31；
          *   len == 3 且 data[1] == 0 -> 扩展 ack，control 1 = 灯光关闭延时（32），
-         *   control 2 = 点灯灵敏度（33）。
-         *   其余按位图：data[1] bit0 紧急制动 / bit1 车道偏离 / bit2 变道盲区。
+         *   control 2 = 点灯灵敏度（33）；
+         *   len == 3 且两字节均非 0 -> 忽略（Qt 不解析）；
+         *   len == 2 或 len >= 4 -> D1~D7 全量位图，按帧长逐字节渐进更新。
          */
+        if(len < 2U) {
+            return false;
+        }
+
         if(len == 3U && data[2] == 0U) {
             uint8_t index = (uint8_t)(data[1] & 0x3FU);
             uint8_t status = (uint8_t)((data[1] >> 6) & 0x03U);
@@ -464,9 +474,8 @@ bool car_decode_high_func(const uint8_t *data, uint16_t len, car_state_t *state)
                     pc->valid = true;
                     break;
                 case 9U:
-                    /* 电动助力转向：status 为选项值，1 = 运动，其余常规 */
-                    state->driver_assist.steering_mode =
-                        (uint8_t)((status == 1U) ? 1U : 0U);
+                    /* 电动助力转向：Qt 保存原始 status，不折叠成 0/1 */
+                    state->driver_assist.steering_mode = (uint8_t)(status & 0x03U);
                     state->driver_assist.valid = true;
                     break;
                 case 10U:
@@ -549,6 +558,14 @@ bool car_decode_high_func(const uint8_t *data, uint16_t len, car_state_t *state)
                     vs->rain_sensor = on;
                     vs->valid = true;
                     break;
+                case 30U:
+                    vs->power_saving_mode = on;
+                    vs->valid = true;
+                    break;
+                case 31U:
+                    vs->seat_memory_function = on;
+                    vs->valid = true;
+                    break;
                 default:
                     break;
                 }
@@ -563,20 +580,85 @@ bool car_decode_high_func(const uint8_t *data, uint16_t len, car_state_t *state)
             uint8_t status = (uint8_t)((data[2] >> 4) & 0x0FU);
             car_vehicle_setting_t *vs = &state->vehicle_setting;
 
+            /* Qt 直接把 status 原值写入，不做位宽裁剪 */
             if(control == 1U) {
-                vs->headlight_off_delay = (uint8_t)(status & 0x07U);
+                vs->headlight_off_delay = status;
                 vs->valid = true;
             }
             else if(control == 2U) {
-                vs->headlight_sensitivity = (uint8_t)(status & 0x03U);
+                vs->headlight_sensitivity = status;
                 vs->valid = true;
             }
         }
-        else {
-            state->driver_assist.emergency_braking = (data[1] & 0x01U) != 0U;
-            state->driver_assist.lane_departure_warning = (data[1] & 0x02U) != 0U;
-            state->driver_assist.blind_spot_warning = (data[1] & 0x04U) != 0U;
+        else if(len != 3U) {
+            /*
+             * D1~D7 全量位图：d[i] 对应 data[i + 1]，与 Qt 一致按帧长
+             * 逐字节渐进更新，缺失字节跳过。
+             */
+            const uint8_t *d = data + 1;
+            car_vehicle_setting_t *vs = &state->vehicle_setting;
+            car_parking_chassis_t *pc = &state->parking_chassis;
+
+            state->driver_assist.emergency_braking = (d[0] & 0x01U) != 0U;
+            state->driver_assist.lane_departure_warning = (d[0] & 0x02U) != 0U;
+            state->driver_assist.blind_spot_warning = (d[0] & 0x04U) != 0U;
             state->driver_assist.valid = true;
+            pc->moving_object = (d[0] & 0x08U) != 0U;
+            pc->front_radar = (d[0] & 0x10U) != 0U;
+            pc->rear_radar = (d[0] & 0x20U) != 0U;
+            pc->radar_display = (d[0] & 0x40U) != 0U;
+            pc->active_trace_control = (d[0] & 0x80U) != 0U;
+            pc->valid = true;
+
+            if(len >= 3U) {
+                state->driver_assist.steering_mode = (uint8_t)(d[1] & 0x01U);
+                vs->welcome_light = (d[1] & 0x02U) != 0U;
+                vs->auto_interior_light = (d[1] & 0x04U) != 0U;
+                vs->lane_change_flash = (d[1] & 0x08U) != 0U;
+                vs->external_doors = (d[1] & 0x10U) != 0U;
+                vs->single_door_unlock = (d[1] & 0x20U) != 0U;
+                vs->horn_feedback = (d[1] & 0x40U) != 0U;
+                pc->active_engine_brake = (d[1] & 0x80U) != 0U; /* bit7 -> index 19 */
+                vs->valid = true;
+            }
+
+            if(len >= 4U) {
+                vs->rain_sensing_wipers = (d[2] & 0x01U) != 0U;
+                vs->rear_wiper_reverse_linkage = (d[2] & 0x02U) != 0U;
+                vs->wiper_mist_mode = (d[2] & 0x04U) != 0U;
+                vs->remote_engine_start = (d[2] & 0x08U) != 0U;
+                vs->smart_door_unlock = (d[2] & 0x10U) != 0U;
+                vs->select_unlock = (d[2] & 0x20U) != 0U;
+                pc->rear_cross_traffic = (d[2] & 0x40U) != 0U;
+                vs->rain_sensor = (d[2] & 0x80U) != 0U;
+                vs->valid = true;
+            }
+
+            if(len >= 5U) {
+                vs->auto_door_unlock = (uint8_t)(d[3] & 0x03U);
+                pc->radar_volume = (uint8_t)((d[3] >> 2) & 0x03U);
+                pc->radar_distance = (uint8_t)((d[3] >> 4) & 0x03U);
+                pc->parking_sensor = (uint8_t)((d[3] >> 6) & 0x03U);
+                vs->valid = true;
+                pc->valid = true;
+            }
+
+            if(len >= 6U) {
+                vs->auto_door_lock = (uint8_t)(d[4] & 0x03U);
+                vs->valid = true;
+            }
+
+            if(len >= 7U) {
+                vs->headlight_off_delay = (uint8_t)(d[5] & 0x0FU);
+                vs->headlight_sensitivity = (uint8_t)((d[5] >> 4) & 0x0FU);
+                vs->valid = true;
+            }
+
+            if(len >= 8U) {
+                vs->power_saving_mode = (d[6] & 0x01U) != 0U;
+                vs->seat_memory_function = (d[6] & 0x02U) != 0U;
+                vs->valid = true;
+            }
         }
     }
     else if(data[0] == 0x1CU && len >= 4) {

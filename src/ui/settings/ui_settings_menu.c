@@ -1,4 +1,4 @@
-/* 菜单相当于 QML ListModel：数组顺序就是显示顺序。
+/* 菜单数组顺序就是显示顺序。
  * 删入口只删这里的一行；绑定、MCU index、翻译都不用随之调整。
  * 最后保留 BACK；行数由 sizeof 自动计算，不要手写 COUNT。 */
 #include "ui_settings_menu.h"
@@ -6,7 +6,7 @@
 
 static const ui_settings_item_id_t itinerary_menu[] = {
     UI_SETTINGS_IT_TRIP,
-    UI_SETTINGS_IT_ASSIST,
+    // UI_SETTINGS_IT_ASSIST,
     UI_SETTINGS_IT_VEHICLE,
     UI_SETTINGS_ITEM_ROOT_BACK,
 };
@@ -26,11 +26,11 @@ static const ui_settings_item_id_t eps_menu[] = {
 
 static const ui_settings_item_id_t parking_menu[] = {
     UI_SETTINGS_PARK_MOVING_OBJECT,
-    UI_SETTINGS_PARK_FRONT_RADAR,
-    UI_SETTINGS_PARK_REAR_RADAR,
+    // UI_SETTINGS_PARK_FRONT_RADAR,
+    // UI_SETTINGS_PARK_REAR_RADAR,
     UI_SETTINGS_PARK_DISPLAY,
     UI_SETTINGS_PARK_REAR_CROSS,
-    UI_SETTINGS_PARK_VOLUME,
+    // UI_SETTINGS_PARK_VOLUME,
     UI_SETTINGS_PARK_DISTANCE,
     UI_SETTINGS_PARK_SENSOR,
     UI_SETTINGS_ITEM_BACK,
@@ -69,9 +69,38 @@ static const ui_settings_item_id_t turn_menu[] = {
 
 static const ui_settings_item_id_t wiper_menu[] = {
     UI_SETTINGS_WIPER_SPEED_SENSE,
-    UI_SETTINGS_WIPER_REAR_LINKAGE,
-    UI_SETTINGS_WIPER_MIST,
+    // UI_SETTINGS_WIPER_REAR_LINKAGE,
+    // UI_SETTINGS_WIPER_MIST,
     UI_SETTINGS_ITEM_BACK,
+};
+
+static const ui_settings_item_id_t vehicle_menu[] = {
+    UI_SETTINGS_VEH_LIGHT,
+    UI_SETTINGS_VEH_TURN,
+    UI_SETTINGS_VEH_DOOR,
+    UI_SETTINGS_VEH_WIPER,
+    UI_SETTINGS_VEH_SERVICE,
+    // UI_SETTINGS_VEH_REMOTE_START,
+    UI_SETTINGS_VEH_BACK,
+};
+
+static const ui_settings_item_id_t light_menu[] = {
+    // UI_SETTINGS_LIGHT_WELCOME,
+    UI_SETTINGS_LIGHT_AUTO_INTERIOR,
+    UI_SETTINGS_LIGHT_SENSITIVITY,
+    // UI_SETTINGS_LIGHT_DELAY,
+    UI_SETTINGS_LIGHT_BACK,
+};
+
+static const ui_settings_item_id_t door_menu[] = {
+    // UI_SETTINGS_DOOR_HORN,
+    // UI_SETTINGS_DOOR_AUTO_UNLOCK,
+    // UI_SETTINGS_DOOR_EXTERNAL,
+    // UI_SETTINGS_DOOR_SINGLE_UNLOCK,
+    UI_SETTINGS_DOOR_SMART_KEY,
+    // UI_SETTINGS_DOOR_SELECT_UNLOCK,
+    // UI_SETTINGS_DOOR_AUTO_LOCK,
+    UI_SETTINGS_DOOR_BACK,
 };
 
 #define MENU_COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -85,6 +114,9 @@ _Static_assert(MENU_COUNT(driving_info_menu) < UI_SETTINGS_MENU_INDEX_NONE, "dri
 _Static_assert(MENU_COUNT(eco_menu) < UI_SETTINGS_MENU_INDEX_NONE, "eco menu too long");
 _Static_assert(MENU_COUNT(turn_menu) < UI_SETTINGS_MENU_INDEX_NONE, "turn menu too long");
 _Static_assert(MENU_COUNT(wiper_menu) < UI_SETTINGS_MENU_INDEX_NONE, "wiper menu too long");
+_Static_assert(MENU_COUNT(vehicle_menu) < UI_SETTINGS_MENU_INDEX_NONE, "vehicle menu too long");
+_Static_assert(MENU_COUNT(light_menu) < UI_SETTINGS_MENU_INDEX_NONE, "light menu too long");
+_Static_assert(MENU_COUNT(door_menu) < UI_SETTINGS_MENU_INDEX_NONE, "door menu too long");
 
 static const ui_settings_menu_t menus[UI_SETTINGS_MENU_COUNT] = {
     [UI_SETTINGS_MENU_ITINERARY] = {itinerary_menu, MENU_COUNT(itinerary_menu)},
@@ -97,6 +129,9 @@ static const ui_settings_menu_t menus[UI_SETTINGS_MENU_COUNT] = {
     [UI_SETTINGS_MENU_ECO] = {eco_menu, MENU_COUNT(eco_menu)},
     [UI_SETTINGS_MENU_TURN] = {turn_menu, MENU_COUNT(turn_menu)},
     [UI_SETTINGS_MENU_WIPER] = {wiper_menu, MENU_COUNT(wiper_menu)},
+    [UI_SETTINGS_MENU_VEHICLE] = {vehicle_menu, MENU_COUNT(vehicle_menu)},
+    [UI_SETTINGS_MENU_LIGHT] = {light_menu, MENU_COUNT(light_menu)},
+    [UI_SETTINGS_MENU_DOOR] = {door_menu, MENU_COUNT(door_menu)},
 };
 
 const ui_settings_menu_t *ui_settings_menu_get(ui_settings_menu_id_t menu)

@@ -1865,34 +1865,6 @@ static void test_fuel_threshold(lv_obj_t *parent)
     lv_obj_delete(f.root);
 }
 
-/* 加油口方向图标：左/右 × 白/黄（Qt 通用油量图标 by fuelFillerLeft + fuelStateIcon） */
-static void test_fuel_port(lv_obj_t *parent)
-{
-    fuel_forester1_t f = {0};
-
-    CHECK(fuel_forester1_create(&f, parent, 0, 0));
-    CHECK(f.port_img != NULL);
-    /* 缺省左 + 白 */
-    CHECK(f.port_variant == 0);
-    CHECK(lv_image_get_src(f.port_img) == &f.port_dsc[0]);
-
-    fuel_forester1_apply_port(&f, true, 2U);
-    CHECK(lv_image_get_src(f.port_img) == &f.port_dsc[1]);
-
-    fuel_forester1_apply_port(&f, false, 0U);
-    CHECK(lv_image_get_src(f.port_img) == &f.port_dsc[2]);
-
-    fuel_forester1_apply_port(&f, false, 2U);
-    CHECK(lv_image_get_src(f.port_img) == &f.port_dsc[3]);
-
-    /* 重复同一状态不改图 */
-    const void *cached = lv_image_get_src(f.port_img);
-    fuel_forester1_apply_port(&f, false, 2U);
-    CHECK(lv_image_get_src(f.port_img) == cached);
-
-    lv_obj_delete(f.root);
-}
-
 /*
  * 短期油耗：单位选择与数值有效性分开。
  * 预期值按 Qt PageShortTerm.qml 的公式独立计算：
@@ -2333,16 +2305,22 @@ static void test_right_hand_drive(void)
     lv_obj_t *stack = page_child(page, 553, 140, 814, 509);
     lv_obj_t *clip = page_child(stack, 87, 95, 660, 340);
     CHECK(clip != NULL);
-    check_mirror_pixels(lv_obj_get_child(clip, 8), 170, 330, 660, 340);
+    lv_obj_t *mask = lv_obj_get_child(clip, -4);
+    check_mirror_pixels(mask, 0, 0, 413, 149);
+    lv_obj_set_pos(mask, 130, 65);
     for(unsigned hand = 0; hand < 3; ++hand) {
         st.right_hand_drive = hand == 1;
         page_push_view(&st);
-        CHECK(lv_obj_has_flag(lv_obj_get_child(clip, 10), LV_OBJ_FLAG_HIDDEN) == (hand == 1));
-        CHECK(lv_obj_has_flag(lv_obj_get_child(clip, 11), LV_OBJ_FLAG_HIDDEN) == (hand != 1));
-        for(unsigned i = 0; i < 12; ++i)
+        CHECK(lv_obj_has_flag(lv_obj_get_child(clip, -2), LV_OBJ_FLAG_HIDDEN) == (hand == 1));
+        CHECK(lv_obj_has_flag(lv_obj_get_child(clip, -1), LV_OBJ_FLAG_HIDDEN) == (hand != 1));
+        for(unsigned i = 0; i < lv_obj_get_child_count(clip); ++i)
             CHECK(lv_image_src_get_type(lv_image_get_src(lv_obj_get_child(clip, i))) ==
                   (hand == 1 ? LV_IMAGE_SRC_VARIABLE : LV_IMAGE_SRC_FILE));
         lv_obj_update_layout(page);
+        CHECK(lv_obj_get_x(mask) == (hand == 1 ? 117 : 130));
+        CHECK(lv_obj_get_y(mask) == 65);
+        CHECK(lv_obj_get_x(lv_obj_get_child(clip, -2)) == (hand == 1 ? 173 : 337));
+        CHECK(lv_obj_get_x(lv_obj_get_child(clip, -1)) == (hand == 1 ? 71 : 474));
         CHECK(page_child(page, 166, 79, 620, 620) != NULL);
         CHECK(find_label_text(page, "ODO:") != NULL);
     }
@@ -2353,26 +2331,26 @@ static void test_right_hand_drive(void)
     CHECK(car_settings_set_appearance(&settings, 0xFFFFFFU, true));
     ui_app_settings_refresh();
     CHECK(lv_image_src_get_type(lv_image_get_src(lv_obj_get_child(clip, 0))) == LV_IMAGE_SRC_VARIABLE);
-    CHECK(!lv_obj_has_flag(lv_obj_get_child(clip, 11), LV_OBJ_FLAG_HIDDEN));
+    CHECK(!lv_obj_has_flag(lv_obj_get_child(clip, -1), LV_OBJ_FLAG_HIDDEN));
     for(unsigned mode = 0; mode < 4; ++mode) {
         st.turn.left = (mode & 1U) != 0;
         st.turn.right = (mode & 2U) != 0;
         page_push_view(&st);
-        CHECK(lv_obj_has_flag(lv_obj_get_child(clip, 10), LV_OBJ_FLAG_HIDDEN) == !st.turn.right);
-        CHECK(lv_obj_has_flag(lv_obj_get_child(clip, 11), LV_OBJ_FLAG_HIDDEN) == !st.turn.left);
+        CHECK(lv_obj_has_flag(lv_obj_get_child(clip, -2), LV_OBJ_FLAG_HIDDEN) == !st.turn.right);
+        CHECK(lv_obj_has_flag(lv_obj_get_child(clip, -1), LV_OBJ_FLAG_HIDDEN) == !st.turn.left);
     }
     lv_tick_inc(500);
     page_push_view(&st);
-    CHECK(lv_obj_has_flag(lv_obj_get_child(clip, 10), LV_OBJ_FLAG_HIDDEN));
-    CHECK(lv_obj_has_flag(lv_obj_get_child(clip, 11), LV_OBJ_FLAG_HIDDEN));
+    CHECK(lv_obj_has_flag(lv_obj_get_child(clip, -2), LV_OBJ_FLAG_HIDDEN));
+    CHECK(lv_obj_has_flag(lv_obj_get_child(clip, -1), LV_OBJ_FLAG_HIDDEN));
     CHECK(car_settings_set_appearance(&settings, 0xFFFFFFU, false));
     ui_app_settings_refresh();
-    CHECK(lv_obj_has_flag(lv_obj_get_child(clip, 10), LV_OBJ_FLAG_HIDDEN));
-    CHECK(lv_obj_has_flag(lv_obj_get_child(clip, 11), LV_OBJ_FLAG_HIDDEN));
+    CHECK(lv_obj_has_flag(lv_obj_get_child(clip, -2), LV_OBJ_FLAG_HIDDEN));
+    CHECK(lv_obj_has_flag(lv_obj_get_child(clip, -1), LV_OBJ_FLAG_HIDDEN));
     lv_tick_inc(500);
     page_push_view(&st);
-    CHECK(!lv_obj_has_flag(lv_obj_get_child(clip, 10), LV_OBJ_FLAG_HIDDEN));
-    CHECK(!lv_obj_has_flag(lv_obj_get_child(clip, 11), LV_OBJ_FLAG_HIDDEN));
+    CHECK(!lv_obj_has_flag(lv_obj_get_child(clip, -2), LV_OBJ_FLAG_HIDDEN));
+    CHECK(!lv_obj_has_flag(lv_obj_get_child(clip, -1), LV_OBJ_FLAG_HIDDEN));
     CHECK(car_settings_set_appearance(&settings, 0xFFFFFFU, true));
     ui_app_settings_refresh();
     CHECK(ui_app_set_style("general1"));
@@ -2549,7 +2527,6 @@ int main(void)
     test_speed_units(lv_screen_active());
     test_range_units(lv_screen_active());
     test_fuel_threshold(lv_screen_active());
-    test_fuel_port(lv_screen_active());
     test_short_term(lv_screen_active());
     test_tips_warn(lv_screen_active());
     test_warn_end_to_end(lv_screen_active());

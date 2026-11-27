@@ -155,19 +155,23 @@ static void test_dirty_and_notify(void)
     /* 值未变化：不产生 dirty、不通知 */
     CHECK(!car_settings_set_dark_mode(&settings, 0U));
     CHECK(!car_settings_set_dial_style(&settings, "forester1"));
-    CHECK(!car_settings_set_unit(&settings, CAR_UNIT_METRIC, CAR_UNIT_METRIC));
+    CHECK(!car_settings_set_unit(&settings, CAR_UNIT_METRIC, CAR_UNIT_METRIC,
+                                  CAR_UNIT_METRIC, CAR_UNIT_METRIC));
     CHECK(!car_settings_dirty(&settings));
     CHECK(g_notify_calls == 0);
 
     /* 非法值直接拒绝 */
     CHECK(!car_settings_set_dark_mode(&settings, 2U));
-    CHECK(!car_settings_set_unit(&settings, 5U, CAR_UNIT_METRIC));
+    CHECK(!car_settings_set_unit(&settings, 5U, CAR_UNIT_METRIC,
+                                 CAR_UNIT_METRIC, CAR_UNIT_METRIC));
     CHECK(!car_settings_set_center_card_mask(&settings,
                                              CAR_SETTINGS_CARD_DEFAULT));
     CHECK(g_notify_calls == 0);
 
     CHECK(car_settings_set_unit(&settings, CAR_UNIT_IMPERIAL,
-                                CAR_UNIT_IMPERIAL));
+                                CAR_UNIT_IMPERIAL,
+                                settings.values.unit_fuel,
+                                settings.values.unit_pressure));
     CHECK(g_notify_calls == 1);
     CHECK(g_notify_mask == (CAR_SETTINGS_CHANGED_UNIT_MILEAGE |
                             CAR_SETTINGS_CHANGED_UNIT_TEMP));
@@ -246,9 +250,10 @@ static void test_save_and_reload(void)
 
     car_settings_reset(&settings);
     CHECK(car_settings_load(&settings, path));
-    CHECK(car_settings_set_unit(&settings, CAR_UNIT_IMPERIAL, CAR_UNIT_IMPERIAL));
+    CHECK(car_settings_set_unit(&settings, CAR_UNIT_IMPERIAL, CAR_UNIT_IMPERIAL,
+                                CAR_UNIT_THREE, CAR_UNIT_IMPERIAL));
     CHECK(car_settings_set_dark_mode(&settings, 1U));
-    CHECK(car_settings_set_dial_style(&settings, "general1"));
+    CHECK(car_settings_set_dial_style(&settings, "general12"));
     CHECK(car_settings_set_center_card_mask(&settings, 0x15));
     CHECK(car_settings_set_out_temperature(&settings, true));
     CHECK(car_settings_set_gear_on(&settings, false));
@@ -287,8 +292,10 @@ static void test_save_and_reload(void)
     CHECK(car_settings_load(&reloaded, path));
     CHECK(reloaded.values.unit_mileage == CAR_UNIT_IMPERIAL);
     CHECK(reloaded.values.unit_temperature == CAR_UNIT_IMPERIAL);
+    CHECK(reloaded.values.unit_fuel == CAR_UNIT_THREE);
+    CHECK(reloaded.values.unit_pressure == CAR_UNIT_IMPERIAL);
     CHECK(reloaded.values.dark_mode == 1U);
-    CHECK(strcmp(reloaded.values.dial_style, "general1") == 0);
+    CHECK(strcmp(reloaded.values.dial_style, "general12") == 0);
     CHECK(reloaded.values.center_card_mask == 0x15U);
     CHECK(reloaded.values.out_temperature == 1U);
     CHECK(reloaded.values.gear_on == 0U);
@@ -453,7 +460,9 @@ static void test_saver_first_acc_off(void)
     CHECK(car_settings_load(&settings, path));
     CHECK(car_settings_saver_start(&saver, &settings));
 
-    CHECK(car_settings_set_unit(&settings, 1U, settings.values.unit_temperature));
+    CHECK(car_settings_set_unit(&settings, 1U, settings.values.unit_temperature,
+                                settings.values.unit_fuel,
+                                settings.values.unit_pressure));
     CHECK(car_settings_saver_pending(&saver));
 
     /* 上电首帧就是 ACC 关闭（没见过开启）：内存里的修改仍要落盘 */
@@ -485,7 +494,9 @@ static void test_save_creates_missing_dir(void)
 
     car_settings_reset(&settings);
     CHECK(car_settings_load(&settings, path));
-    CHECK(car_settings_set_unit(&settings, 1U, settings.values.unit_temperature));
+    CHECK(car_settings_set_unit(&settings, 1U, settings.values.unit_temperature,
+                                settings.values.unit_fuel,
+                                settings.values.unit_pressure));
 
     {
         car_settings_t snapshot;

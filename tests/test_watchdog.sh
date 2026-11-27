@@ -50,11 +50,12 @@ app() {
     destination=$1
     label=$2
     seconds=$3
+    exit_code=${4:-1}
     cat > "$destination" <<APP
 #!/bin/sh
 printf '%s:%s\\n' '$label' "\$PWD" >> "\$WD_CASE/trace"
 echo \$(( \$(cat "\$WD_CASE/time") + $seconds )) > "\$WD_CASE/time"
-exit 1
+exit $exit_code
 APP
     chmod 755 "$destination"
 }
@@ -92,6 +93,27 @@ app "$CAR_APP_HOME/car_B" B 0
 run
 assert_trace 'B A '
 [ "$(cat "$CAR_APP_HOME/boot_flag")" = 0 ]
+
+# A runtime LVGL assertion must fail over even outside the startup window.
+new_case
+app "$CAR_APP_HOME/car_A" A 46 76
+app "$CAR_APP_HOME/car_B" B 10
+run
+assert_trace 'A B '
+[ "$(cat "$CAR_APP_HOME/boot_flag")" = 1 ]
+
+# Both versions assert after startup: recover the USB program and its assets.
+new_case
+app "$CAR_APP_HOME/car_A" A 46 76
+app "$CAR_APP_HOME/car_B" B 46 76
+app "$CAR_USB_ROOT/volume one/car_dashboard_hml" USB 10
+mkdir "$CAR_USB_ROOT/volume one/assets"
+echo resource > "$CAR_USB_ROOT/volume one/assets/image.txt"
+run
+assert_trace 'A B USB '
+[ "$(cat "$CAR_APP_HOME/boot_flag")" = 0 ]
+[ "$(cat "$CAR_APP_HOME/assets/image.txt")" = resource ]
+cmp "$CAR_APP_HOME/car_A" "$CAR_USB_ROOT/volume one/car_dashboard_hml"
 
 # Both crash: restore the binary and resources from USB, with MD5 validation.
 new_case

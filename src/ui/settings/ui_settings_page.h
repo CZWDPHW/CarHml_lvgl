@@ -16,6 +16,7 @@
 #include "carmw/car_settings.h"
 #include "lvgl.h"
 #include "ui/ui_node.h"
+#include "ui/ComControl/ui_info_row.h"
 #include "ui_settings_menu.h"
 
 #ifdef __cplusplus
@@ -48,6 +49,7 @@ typedef enum {
     UI_SETTINGS_VIEW_ROUTINE,      /* 我的座驾 → 常规设置 */
     UI_SETTINGS_VIEW_ECO,          /* 我的座驾 → ECO 设置 */
     UI_SETTINGS_VIEW_ECO_HISTORY,  /* 我的座驾 → ECO 历史信息（柱状图） */
+    UI_SETTINGS_VIEW_TRIP_STATS,   /* 行程资讯 → 行程统计 */
     UI_SETTINGS_VIEW_ITINERARY_ASSIST, /* 行程资讯菜单 → 驾驶辅助类别 */
     UI_SETTINGS_VIEW_DRIVING_ASSIST,   /* 驾驶辅助 → 紧急制动/车道/盲区 */
     UI_SETTINGS_VIEW_SPEED_WARN,       /* 常规设置 → 超速预警值 */
@@ -126,50 +128,6 @@ typedef enum {
  *   值映射 SettingsMgr.ecoOrfuel（true = 油门引导 = 圆环，false = 油耗 = 水平）。
  */
 
-
-/*
- * 车辆设置子项（Qt CarSettings.leftModel 顺序）。
- */
-typedef enum {
-    UI_SETTINGS_VEH_LIGHT = 0,   /* 灯光设置 */
-    UI_SETTINGS_VEH_TURN = 1,    /* 转向灯 */
-    UI_SETTINGS_VEH_DOOR = 2,    /* 车门设置 */
-    UI_SETTINGS_VEH_WIPER = 3,   /* 雨刷器 */
-    UI_SETTINGS_VEH_SERVICE = 4, /* 保养设置 */
-    UI_SETTINGS_VEH_REMOTE_START = 5, /* 远程启动发动机（index 23） */
-    UI_SETTINGS_VEH_BACK = 6,    /* 返回 */
-    UI_SETTINGS_VEH_COUNT = 7,
-} ui_settings_vehicle_item_t;
-
-/*
- * 灯光设置（Qt LightSettings）：迎宾灯 index 10、室内自动点灯 index 11、
- * 点灯灵敏度（扩展 control 2）、灯光关闭延时（扩展 control 1）。
- */
-typedef enum {
-    UI_SETTINGS_LIGHT_WELCOME = 0,       /* 0x16 index 10 */
-    UI_SETTINGS_LIGHT_AUTO_INTERIOR = 1, /* 0x16 index 11 */
-    UI_SETTINGS_LIGHT_SENSITIVITY = 2,   /* 0x16 扩展 control 2 */
-    UI_SETTINGS_LIGHT_DELAY = 3,         /* 0x16 扩展 control 1 */
-    UI_SETTINGS_LIGHT_BACK = 4,          /* 返回 */
-    UI_SETTINGS_LIGHT_COUNT = 5,
-} ui_settings_light_item_t;
-
-/*
- * 车门设置（Qt DoorSetting）：喇叭响应 index 15、车门自动解锁 index 16、
- * 外部车门 index 13、单车门解锁 index 14、智能钥匙 index 24、
- * 选择解锁 index 25、车门自动上锁 index 28。
- */
-typedef enum {
-    UI_SETTINGS_DOOR_HORN = 0,        /* 0x16 index 15 */
-    UI_SETTINGS_DOOR_AUTO_UNLOCK = 1, /* 0x16 index 16 */
-    UI_SETTINGS_DOOR_EXTERNAL = 2,    /* 0x16 index 13 */
-    UI_SETTINGS_DOOR_SINGLE_UNLOCK = 3, /* 0x16 index 14 */
-    UI_SETTINGS_DOOR_SMART_KEY = 4,   /* 0x16 index 24 */
-    UI_SETTINGS_DOOR_SELECT_UNLOCK = 5, /* 0x16 index 25 */
-    UI_SETTINGS_DOOR_AUTO_LOCK = 6,   /* 0x16 index 28 */
-    UI_SETTINGS_DOOR_BACK = 7,        /* 返回 */
-    UI_SETTINGS_DOOR_COUNT = 8,
-} ui_settings_door_item_t;
 
 /* 转向灯（Qt TurnLightSet）：变更车道闪灯 3 次 index 12 */
 
@@ -316,6 +274,8 @@ typedef struct {
     lv_obj_t *eco_hist_best_label; /* 底部“最佳 x.x” */
     lv_obj_t *it_list;              /* 行程资讯：驾驶员辅助 + 返回 */
     lv_obj_t **it_rows;
+    lv_obj_t *trip_stats_list;
+    ui_info_row_t trip_stats_rows[3];
     lv_obj_t *assist_list;          /* 驾驶员辅助：驾驶辅助 + 返回 */
     lv_obj_t **assist_rows;
     lv_obj_t *drv_assist_list;      /* 驾驶辅助：三项开关 + 返回 */
@@ -326,12 +286,12 @@ typedef struct {
     lv_obj_t **parking_rows;
     lv_obj_t *chassis_list;         /* 底盘控制：两项开关 + 返回 */
     lv_obj_t **chassis_rows;
-    lv_obj_t *vehicle_list;         /* 车辆设置：灯光/车门/返回 */
-    lv_obj_t *vehicle_rows[UI_SETTINGS_VEH_COUNT];
+    lv_obj_t *vehicle_list;         /* 车辆设置：灯光/转向灯/车门/雨刷/保养/远程启动 + 返回 */
+    lv_obj_t **vehicle_rows;
     lv_obj_t *light_list;           /* 灯光设置：迎宾灯/室内自动点灯 + 返回 */
-    lv_obj_t *light_rows[UI_SETTINGS_LIGHT_COUNT];
+    lv_obj_t **light_rows;
     lv_obj_t *door_list;            /* 车门设置：喇叭响应/自动解锁 + 返回 */
-    lv_obj_t *door_rows[UI_SETTINGS_DOOR_COUNT];
+    lv_obj_t **door_rows;
     lv_obj_t *turn_list;            /* 转向灯 */
     lv_obj_t **turn_rows;
     lv_obj_t *wiper_list;           /* 雨刷器 */
@@ -380,7 +340,6 @@ typedef struct {
     bool version_valid[3];
     lv_obj_t *speed_warn_digits[3];
     uint8_t speed_warn_kph;
-    lv_obj_t *pending_hint;         /* 底部“改动待保存”提示 */
 
     bool active;                    /* 已打开，且车速 < 5 */
     bool view_ready;
@@ -425,6 +384,9 @@ void ui_settings_page_set_active(ui_settings_page_t *page, bool active);
 
 /* 按 page->st 重新应用界面（层级变化、设置变化后调用） */
 void ui_settings_page_apply(ui_settings_page_t *page);
+void ui_settings_page_set_trip_stats(ui_settings_page_t *page, uint32_t drive_minutes,
+                                     uint32_t distance_km, uint32_t avg_speed_kph,
+                                     bool mile);
 
 /* 内容刷新：设置值变化后同步勾选/选项文字 */
 void ui_settings_page_refresh(ui_settings_page_t *page);
@@ -471,8 +433,6 @@ void ui_settings_page_set_version(ui_settings_page_t *page,
                                   const char *chip_version, bool chip_valid,
                                   const char *wired_version, bool wired_valid);
 
-/* 是否还有改动未落盘：显示“改动待保存”提示（ACC 关闭时统一写入） */
-void ui_settings_page_set_pending(ui_settings_page_t *page, bool pending);
 
 /*
  * 按键处理，按 Qt main.qml 的 GlobalData 连接分发。

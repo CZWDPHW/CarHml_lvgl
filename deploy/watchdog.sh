@@ -18,6 +18,12 @@ run_app() {
         reboot
         return 0
     fi
+    # Board LVGL assertions exit with 76, even after the startup window.
+    # Do not restart the same broken image just because it ran for >5 seconds.
+    if [ "$result" = 76 ]; then
+        echo "watchdog: $BOOT_APP hit a fatal LVGL assertion; trying recovery" >&2
+        return 1
+    fi
     # A missing loader, bad executable or immediate crash counts as start failure.
     [ "$(( $(date +%s) - started ))" -ge "$START_SECONDS" ]
 }

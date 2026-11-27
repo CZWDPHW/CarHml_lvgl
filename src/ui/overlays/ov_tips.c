@@ -1,7 +1,7 @@
 /*
  * ov_tips.c - 覆盖层：提示条与通用提示面板
  *
- * 三个独立部件共用一层全页容器，坐标与 Qt 一致：
+ * 三个独立部件共用一层全页容器，坐标如下：
  *   燃油低横幅 230×60，黑底 + 1px 黄边，42px 图标 + 24px 黄字
  *   P 挡提示条 宽随文字，居中，y=30，样式同上
  *   通用提示面板 260×280 @ (834,253)，背景 tips_bg + 30% 黑遮罩
@@ -57,7 +57,7 @@ typedef struct {
     const char *icon;
 } tip_icon_t;
 
-/* 图标映射与 Qt GeneralTipsWindow 的 switch 一致，未列出的 id 用默认红三角 */
+/* 图标映射与GeneralTipsWindow 的 switch 一致，未列出的 id 用默认红三角 */
 static const tip_icon_t s_icons[] = {
     {1U,  UI_IMG("WarnIcon/tips/icon_1.png")},
     {2U,  UI_IMG("WarnIcon/tips/icon_2.png")},

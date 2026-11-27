@@ -109,11 +109,9 @@ void rotate_forester1_apply(rotate_forester1_t *rotate, uint32_t engine_rpm)
         return;
     }
 
+    if(rotate->highlight >= 0)
+        lv_obj_set_style_text_font(rotate->labels[rotate->highlight], UI_KONEXY(44), 0);
+    if(target >= 0)
+        lv_obj_set_style_text_font(rotate->labels[target], UI_KONEXY(48), 0);
     rotate->highlight = target;
-
-    for(size_t i = 0; i < ROTATE_F1_LABEL_COUNT; i++) {
-        const lv_font_t *font = ((int32_t)i == target) ? UI_KONEXY(48) : UI_KONEXY(44);
-
-        lv_obj_set_style_text_font(rotate->labels[i], font, 0);
-    }
 }

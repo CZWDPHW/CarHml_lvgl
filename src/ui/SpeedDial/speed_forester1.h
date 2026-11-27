@@ -25,7 +25,6 @@ typedef struct {
     lv_obj_t *labels[SPEED_F1_LABEL_COUNT];     /* 各刻度文本，做高亮用 */
     int32_t highlight;                          /* 当前放大的刻度序号，-1 表示无 */
     bool shown_mile;                            /* 上次刻度/单位是否英里制 */
-    bool shown_valid;                           /* 是否已有过有效状态 */
 } speed_forester1_t;
 
 /*

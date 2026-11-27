@@ -29,6 +29,7 @@ extern "C" {
 typedef enum {
     CAR_UNIT_METRIC = 0,
     CAR_UNIT_IMPERIAL = 1,
+    CAR_UNIT_THREE = 2,
 } car_unit_system_t;
 
 /* ECO 历史记录条数（Qt historyModel 固定 4 条） */
@@ -40,6 +41,8 @@ typedef enum {
 typedef struct {
     uint8_t unit_mileage;                        // 里程单位
     uint8_t unit_temperature;                    // 温度单位
+    uint8_t unit_fuel;                           // 油耗单位
+    uint8_t unit_pressure;                       // 压力单位
     uint8_t dark_mode;                           // 0 日间 / 1 夜间
     char dial_style[CAR_SETTINGS_STYLE_MAX];     // 样式注册表里的 id
     uint32_t center_card_mask;                   // 中心卡片可见位图，0 表示全部关闭
@@ -109,6 +112,8 @@ typedef struct {
 #define CAR_SETTINGS_CHANGED_APPEARANCE (UINT32_C(1) << 16)
 #define CAR_SETTINGS_CHANGED_ANIMATION (UINT32_C(1) << 17)
 #define CAR_SETTINGS_CHANGED_CONNECT (UINT32_C(1) << 18)
+#define CAR_SETTINGS_CHANGED_UNIT_FUEL (UINT32_C(1) << 19)
+#define CAR_SETTINGS_CHANGED_UNIT_PRESSURE (UINT32_C(1) << 20)
 
 typedef void (*car_settings_notify_t)(void *user, uint32_t changed_mask);
 
@@ -140,7 +145,10 @@ void car_settings_set_notify(car_settings_t *settings,
 /* 逐字段修改：值非法或未变化时返回 false，不产生 dirty/通知 */
 bool car_settings_set_unit(car_settings_t *settings,
                            uint8_t unit_mileage,
-                           uint8_t unit_temperature);
+                           uint8_t unit_temperature,
+                           uint8_t unit_fuel,
+                           uint8_t unit_pressure
+                        );
 bool car_settings_set_dark_mode(car_settings_t *settings, uint8_t dark_mode);
 bool car_settings_set_dial_style(car_settings_t *settings, const char *style_id);
 bool car_settings_set_center_card_mask(car_settings_t *settings, uint32_t mask);

@@ -314,6 +314,14 @@ bool car_cmd_set_driver_assist(car_cmd_t *req, uint8_t index, bool on)
                                (uint16_t)sizeof(payload));
 }
 
+/*
+ * @brief 设置车辆设置项
+ * @param req 命令结构体指针
+ * @param index 设置项索引，1-31
+ * @param status 状态，0-3
+ * @return true 成功
+ * @return false 失败
+*/
 bool car_cmd_set_vehicle_setting(car_cmd_t *req, uint8_t index, uint8_t status)
 {
     uint8_t payload[3];

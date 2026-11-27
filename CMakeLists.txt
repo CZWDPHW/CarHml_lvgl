@@ -19,8 +19,8 @@ if(CARMW_PLATFORM STREQUAL "BOARD" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "BOARD 平台使用 Linux framebuffer，目标系统必须是 Linux")
 endif()
 
-# Software rendering is too slow without optimization on the target CPU.
-# Keep explicit Debug/RelWithDebInfo choices; default an unspecified BOARD build.
+#在目标 CPU 上，未做优化的软件渲染速度过慢。
+#保留明确的 Debug/RelWithDebInfo 选项；未指定 BOARD 的构建采用默认配置
 if(CARMW_PLATFORM STREQUAL "BOARD" AND NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
@@ -200,6 +200,7 @@ if(CARMW_BUILD_UI)
         src/ui/PageModel/page_eco.c
         src/ui/PageModel/page_music.c
         src/ui/PageModel/page_connect.c
+        src/ui/PageModel/page_general12.c
         src/ui/PageModel/page_general1.c
         src/ui/overlays/ov_door.c
         src/ui/overlays/ov_tire.c

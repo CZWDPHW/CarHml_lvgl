@@ -10,6 +10,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include <stdint.h>
+
 #include "carmw/car_settings.h"
 
 #include <errno.h>
@@ -37,6 +39,8 @@ void car_settings_reset(car_settings_t *settings)
     settings->values.fuel_tank = 57U;
     settings->values.unit_mileage = (uint8_t)CAR_UNIT_METRIC;
     settings->values.unit_temperature = (uint8_t)CAR_UNIT_METRIC;
+    settings->values.unit_fuel =(uint8_t)CAR_UNIT_METRIC;
+    settings->values.unit_pressure =(uint8_t)CAR_UNIT_METRIC;
     settings->values.dark_mode = 0U;
     settings->values.center_card_mask = CAR_SETTINGS_CARD_DEFAULT;
     settings->values.out_temperature = 0U; /* Qt OutTemperatureOnOff 缺省 false */
@@ -60,9 +64,16 @@ void car_settings_reset(car_settings_t *settings)
                    sizeof(settings->values.dial_style), "%s", "forester1");
 }
 
+/* 里程/温度只有公制、英制两档 */
 static bool valid_unit(uint8_t unit)
 {
     return unit == (uint8_t)CAR_UNIT_METRIC || unit == (uint8_t)CAR_UNIT_IMPERIAL;
+}
+
+/* 油耗/压力支持三档（0 公制 / 1 英制 / 2 第三档） */
+static bool valid_unit_three(uint8_t unit)
+{
+    return unit <= (uint8_t)CAR_UNIT_THREE;
 }
 
 static void trim_eol(char *line)
@@ -97,7 +108,13 @@ static bool copy_style_id(char *dst, size_t capacity, const char *src)
     memcpy(dst, src, len + 1U);
     return true;
 }
-
+/*
+* 解析无符号 32 位整数
+* @param text 待解析文本
+* @param out 解析结果存储地址
+* @return 是否成功解析
+* @note 失败时 *out 未修改
+*/
 static bool parse_u32(const char *text, uint32_t *out)
 {
     char *end = NULL;
@@ -117,7 +134,11 @@ static bool parse_u32(const char *text, uint32_t *out)
     return true;
 }
 
-/* 逐行解析：未知键忽略，非法值保留默认 */
+/*
+* 逐行解析：未知键忽略，非法值保留默认
+* @param settings 本地持久设置
+* @param line 当前行文本
+*/
 static void parse_line(car_settings_t *settings, char *line)
 {
     char *eq;
@@ -184,6 +205,20 @@ static void parse_line(car_settings_t *settings, char *line)
 
         if(parse_u32(value, &parsed) && valid_unit((uint8_t)parsed)) {
             settings->values.unit_temperature = (uint8_t)parsed;
+        }
+    }
+    else if(strcmp(key, "unit_fuel") == 0) {
+        uint32_t parsed = 0U;
+
+        if(parse_u32(value, &parsed) && valid_unit_three((uint8_t)parsed)) {
+            settings->values.unit_fuel = (uint8_t)parsed;
+        }
+    }
+    else if(strcmp(key, "unit_pressure") == 0) {
+        uint32_t parsed = 0U;
+
+        if(parse_u32(value, &parsed) && valid_unit_three((uint8_t)parsed)) {
+            settings->values.unit_pressure = (uint8_t)parsed;
         }
     }
     else if(strcmp(key, "dark_mode") == 0) {
@@ -398,12 +433,16 @@ bool car_settings_set_connect(car_settings_t *settings, bool enabled, uint8_t mo
 
 bool car_settings_set_unit(car_settings_t *settings,
                            uint8_t unit_mileage,
-                           uint8_t unit_temperature)
+                           uint8_t unit_temperature,
+                           uint8_t unit_fuel,
+                           uint8_t unit_pressure
+                        )
 {
     uint32_t mask = 0U;
 
     if(settings == NULL || !valid_unit(unit_mileage) ||
-       !valid_unit(unit_temperature)) {
+       !valid_unit(unit_temperature) || !valid_unit_three(unit_fuel) ||
+       !valid_unit_three(unit_pressure)) {
         return false;
     }
 
@@ -414,6 +453,14 @@ bool car_settings_set_unit(car_settings_t *settings,
     if(settings->values.unit_temperature != unit_temperature) {
         settings->values.unit_temperature = unit_temperature;
         mask |= CAR_SETTINGS_CHANGED_UNIT_TEMP;
+    }
+    if(settings->values.unit_fuel != unit_fuel) {
+        settings->values.unit_fuel = unit_fuel;
+        mask |= CAR_SETTINGS_CHANGED_UNIT_FUEL;
+    }
+    if(settings->values.unit_pressure != unit_pressure) {
+        settings->values.unit_pressure = unit_pressure;
+        mask |= CAR_SETTINGS_CHANGED_UNIT_PRESSURE;
     }
 
     if(mask == 0U) {
@@ -748,6 +795,8 @@ static bool write_config(const char *path, const char *tmp_path,
                    "[%s]\n"
                    "unit_mileage=%u\n"
                    "unit_temperature=%u\n"
+                   "unit_fuel=%u\n"
+                   "unit_pressure=%u\n"
                    "dark_mode=%u\n"
                    "dial_style=%s\n"
                    "center_card_mask=%lu\n"
@@ -773,6 +822,8 @@ static bool write_config(const char *path, const char *tmp_path,
                    "language=%u\nfactory_features=%u\ntire_on=%u\ndoor_on=%u\nfuel_filler_right=%u\nfuel_tank=%u\n",
                    SETTINGS_SECTION, (unsigned)values->unit_mileage,
                    (unsigned)values->unit_temperature,
+                   (unsigned)values->unit_fuel,
+                   (unsigned)values->unit_pressure,
                    (unsigned)values->dark_mode, values->dial_style,
                    (unsigned long)values->center_card_mask,
                    (unsigned)values->out_temperature,

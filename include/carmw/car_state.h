@@ -325,6 +325,8 @@ typedef struct {
     bool wiper_mist_mode;         /* index 22 残留雨滴清除 */
     uint8_t auto_door_lock;       /* index 28 车门自动上锁：0 车速 / 1 P 挡 / 2 OFF */
     bool rain_sensor;             /* index 29 雨量传感器 */
+    bool power_saving_mode;       /* index 30 电源节电模式 */
+    bool seat_memory_function;    /* index 31 座椅记忆功能 */
     uint8_t headlight_sensitivity;/* index 33 点灯灵敏度：0~3 */
     uint8_t headlight_off_delay;  /* index 32 灯光关闭延时：0~7 */
     bool valid;                   /* 是否已收到过 MCU 回读 */

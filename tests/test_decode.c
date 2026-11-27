@@ -467,7 +467,7 @@ void test_decode_suite(void)
         const uint8_t lane_off[3] = {0x86U, 0x02U, 0x00U};
         const uint8_t blind_on[3] = {0x86U, 0x43U, 0x00U};
         const uint8_t blind_off[3] = {0x86U, 0x03U, 0x00U};
-        const uint8_t bitmap[3] = {0x86U, 0x04U, 0x01U}; /* 位图回退：盲区 */
+        const uint8_t ambiguous[3] = {0x86U, 0x04U, 0x01U}; /* 两字节均非 0：Qt 忽略 */
 
         car_state_init(&st);
         CHECK(!st.driver_assist.valid);
@@ -491,12 +491,11 @@ void test_decode_suite(void)
         CHECK(car_decode_high_func(blind_off, 3, &st));
         CHECK(!st.driver_assist.blind_spot_warning);
 
-        /* data[2] 非 0 且 data[1] 非 0：按位图 d1 bit0/1/2 回读 */
-        CHECK(car_decode_high_func(bitmap, 3, &st));
-        CHECK(st.driver_assist.blind_spot_warning);
+        /* data[1]、data[2] 均非 0：Qt 直接忽略，不改动任何状态 */
+        CHECK(car_decode_high_func(ambiguous, 3, &st));
+        CHECK(!st.driver_assist.blind_spot_warning);
         CHECK(!st.driver_assist.emergency_braking);
         CHECK(!st.driver_assist.lane_departure_warning);
-        CHECK(st.driver_assist.valid);
     }
 
     /* ---- 0x86 电动助力转向回读：index 9，status 1 运动 / 0 常规 ---- */
@@ -596,6 +595,52 @@ void test_decode_suite(void)
 
         CHECK(car_decode_high_func(sensitivity, 3, &st));
         CHECK(st.vehicle_setting.headlight_sensitivity == 3U);
+    }
+
+    /* ---- 0x86 D1~D7 全量位图：按帧长渐进更新 ---- */
+    {
+        /* D1~D7 全部有效：0xFF 全开，D7 = 0x03 置位 index 30/31 */
+        const uint8_t full[8] = {0x86U, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0xFFU, 0x03U};
+        const uint8_t d1_only[2] = {0x86U, 0x00U};
+        const uint8_t one[1] = {0x86U};
+
+        car_state_init(&st);
+        CHECK(car_decode_high_func(full, 8, &st));
+        CHECK(st.driver_assist.emergency_braking);
+        CHECK(st.driver_assist.lane_departure_warning);
+        CHECK(st.driver_assist.blind_spot_warning);
+        CHECK(st.driver_assist.steering_mode == 1U);
+        CHECK(st.parking_chassis.moving_object);
+        CHECK(st.parking_chassis.front_radar);
+        CHECK(st.parking_chassis.rear_radar);
+        CHECK(st.parking_chassis.radar_display);
+        CHECK(st.parking_chassis.active_trace_control);
+        CHECK(st.parking_chassis.active_engine_brake); /* D2 bit7 -> index 19 */
+        CHECK(st.parking_chassis.rear_cross_traffic);
+        CHECK(st.parking_chassis.radar_volume == 3U);
+        CHECK(st.parking_chassis.radar_distance == 3U);
+        CHECK(st.parking_chassis.parking_sensor == 3U);
+        CHECK(st.vehicle_setting.welcome_light);
+        CHECK(st.vehicle_setting.rain_sensor); /* D3 bit7 -> index 29 */
+        CHECK(st.vehicle_setting.auto_door_unlock == 3U);
+        CHECK(st.vehicle_setting.auto_door_lock == 3U);
+        CHECK(st.vehicle_setting.headlight_off_delay == 15U);
+        CHECK(st.vehicle_setting.headlight_sensitivity == 15U);
+        CHECK(st.vehicle_setting.power_saving_mode);    /* D7 bit0 -> index 30 */
+        CHECK(st.vehicle_setting.seat_memory_function); /* D7 bit1 -> index 31 */
+        CHECK(st.vehicle_setting.valid);
+
+        /* 2 字节只更新 D1，D2 以后保持不变 */
+        CHECK(car_decode_high_func(d1_only, 2, &st));
+        CHECK(!st.driver_assist.emergency_braking);
+        CHECK(!st.driver_assist.lane_departure_warning);
+        CHECK(!st.driver_assist.blind_spot_warning);
+        CHECK(!st.parking_chassis.active_trace_control);
+        CHECK(st.vehicle_setting.power_saving_mode);
+        CHECK(st.parking_chassis.radar_volume == 3U);
+
+        /* 单字节：Qt 因 size < 2 忽略 */
+        CHECK(!car_decode_high_func(one, 1, &st));
     }
 
     /* ---- 长度不足一律拒收 ---- */

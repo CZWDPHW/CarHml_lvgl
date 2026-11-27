@@ -174,3 +174,12 @@ bool ui_assets_load_image(lv_image_dsc_t *dsc, const char *rel)
     dsc->header.magic = LV_IMAGE_HEADER_MAGIC;
     return true;
 }
+
+void ui_assets_release_image(lv_image_dsc_t *dsc)
+{
+    if(dsc->data != NULL) {
+        lv_image_cache_drop(dsc);
+        lv_free((void *)dsc->data);
+        *dsc = (lv_image_dsc_t){0};
+    }
+}

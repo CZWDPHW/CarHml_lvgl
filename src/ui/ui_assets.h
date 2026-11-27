@@ -21,6 +21,7 @@ const char *ui_assets_root(void);
  */
 const char *ui_assets_path(const char *rel);
 bool ui_assets_load_image(lv_image_dsc_t *dsc, const char *rel);
+void ui_assets_release_image(lv_image_dsc_t *dsc);
 /* Mirror only this image's crop; cached pixels are owned by the image object. */
 bool ui_assets_mirror_image(lv_obj_t *image, bool mirrored,
                             int32_t crop_x, int32_t crop_y,

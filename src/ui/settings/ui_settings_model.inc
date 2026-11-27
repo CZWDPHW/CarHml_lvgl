@@ -11,7 +11,7 @@ static void vehicle_send(uint8_t, uint8_t);
 
 typedef enum {
     MODEL_INVALID, MODEL_MCU_SWITCH, MODEL_MCU_CHOICE, MODEL_LOCAL, MODEL_NAV, MODEL_LOCKED,
-    MODEL_BACK, MODEL_ROOT_BACK
+    MODEL_BACK, MODEL_ROOT_BACK, MODEL_SELECT
 } model_kind_t;
 typedef struct {
     ui_settings_text_id_t text_id;
@@ -26,6 +26,8 @@ typedef struct {
     bool (*set_local)(car_settings_t *, bool);
     const ui_settings_text_id_t *options;
     uint8_t option_count;
+    uint8_t select_kind;
+    const uint8_t *select_value;
 } model_item_t;
 
 #define MODEL_COUNT(a) (sizeof(a) / sizeof((a)[0]))
@@ -52,6 +54,9 @@ static const model_page_t model_pages[] = {
     MODEL_PAGE(UI_SETTINGS_VIEW_ECO, ECO, UI_TEXT_ECO_SETTINGS, eco_list, eco_rows, eco_index),
     MODEL_PAGE(UI_SETTINGS_VIEW_TURN, TURN, UI_TEXT_TURN_LIGHT, turn_list, turn_rows, turn_index),
     MODEL_PAGE(UI_SETTINGS_VIEW_WIPER, WIPER, UI_TEXT_WIPER, wiper_list, wiper_rows, wiper_index),
+    MODEL_PAGE(UI_SETTINGS_VIEW_VEHICLE, VEHICLE, UI_TEXT_VEHICLE_SETTINGS, vehicle_list, vehicle_rows, vehicle_index),
+    MODEL_PAGE(UI_SETTINGS_VIEW_LIGHT, LIGHT, UI_TEXT_LIGHT_SETTINGS, light_list, light_rows, light_index),
+    MODEL_PAGE(UI_SETTINGS_VIEW_DOOR, DOOR, UI_TEXT_DOORS, door_list, door_rows, door_index),
 };
 #undef MODEL_PAGE
 
@@ -119,6 +124,7 @@ static uint8_t model_value(const model_item_t *item)
 {
     if(item->kind == MODEL_MCU_SWITCH) return *item->bool_value ? 1U : 0U;
     if(item->kind == MODEL_MCU_CHOICE) return *item->number_value;
+    if(item->kind == MODEL_SELECT) return *item->select_value;
     if(item->kind == MODEL_LOCAL) {
         return s_settings ? *((const uint8_t *)&s_settings->values + item->local_offset)
                           : (uint8_t)item->local_default;
@@ -135,6 +141,11 @@ static void model_reset_index(ui_settings_state_t *state, ui_settings_view_t vie
     case UI_SETTINGS_VIEW_PARKING: index = &state->parking_index; break;
     case UI_SETTINGS_VIEW_CHASSIS: index = &state->chassis_index; break;
     case UI_SETTINGS_VIEW_VEHICLE: index = &state->vehicle_index; break;
+    case UI_SETTINGS_VIEW_LIGHT: index = &state->light_index; break;
+    case UI_SETTINGS_VIEW_DOOR: index = &state->door_index; break;
+    case UI_SETTINGS_VIEW_TURN: index = &state->turn_index; break;
+    case UI_SETTINGS_VIEW_WIPER: index = &state->wiper_index; break;
+    case UI_SETTINGS_VIEW_SERVICE: index = &state->service_index; break;
     default: break;
     }
     if(index) *index = NONE;
@@ -169,7 +180,8 @@ static bool model_create(ui_settings_page_t *page, ui_settings_view_t view)
                            LIST_W, row_height, ui_settings_text_get(model_item(model, i)->text_id, 1U));
         if(model_item(model, i)->kind == MODEL_MCU_SWITCH ||
            model_item(model, i)->kind == MODEL_MCU_CHOICE ||
-           model_item(model, i)->kind == MODEL_LOCAL) {
+           model_item(model, i)->kind == MODEL_LOCAL ||
+           model_item(model, i)->kind == MODEL_SELECT) {
             lv_obj_t *name = lv_obj_get_child(rows[i], 0);
             lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_LEFT, 0);
             (void)make_label(rows[i], "", UI_FONT_LG, UI_COLOR_WHITE);
@@ -204,7 +216,8 @@ static void model_render(ui_settings_page_t *page, ui_settings_view_t view)
         }
         else text = current ? UI_TEXT_ON : UI_TEXT_OFF;
         ui_settings_label_set_id(value, text, model_language());
-        uint32_t color = !item->option_count && current ? COLOR_YELLOW : UI_COLOR_WHITE;
+        //uint32_t color = !item->option_count && current ? COLOR_YELLOW : UI_COLOR_WHITE;
+        uint32_t color = UI_COLOR_WHITE;
         if(lv_color_to_u32(lv_obj_get_style_text_color(value, 0)) !=
            lv_color_to_u32(lv_color_hex(color)))
             lv_obj_set_style_text_color(value, lv_color_hex(color), 0);
@@ -251,6 +264,13 @@ static bool model_key(ui_settings_page_t *page, uint8_t code)
         return true;
     }
     if(item->kind == MODEL_BACK) { (void)ui_settings_page_back(page); return true; }
+    if(item->kind == MODEL_SELECT) {
+        page->st.select_kind = item->select_kind;
+        page->st.select_saved_index = *item->select_value;
+        page->st.select_index = *item->select_value;
+        page->st.view = UI_SETTINGS_VIEW_SELECT;
+        return true;
+    }
     uint8_t current = model_value(item);
     if(item->kind == MODEL_LOCAL) {
         if(s_settings) (void)item->set_local(s_settings, current == 0U);

@@ -25,11 +25,11 @@
 #define CARD_W   586
 #define CARD_H   509
 
-#define TITLE_TOP   25
+#define TITLE_TOP   65
 #define AREA_W      432
 #define AREA_H      320
 #define AREA_X      ((CARD_W - AREA_W) / 2)        /* 77 */
-#define AREA_Y      58                            /* Qt: 水平居中，但不垂直居中 */
+#define AREA_Y      98                            /* Qt: 水平居中，但不垂直居中 */
 
 #define IMG_W       396
 #define IMG_H       386

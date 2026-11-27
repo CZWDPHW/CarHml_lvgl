@@ -4,9 +4,9 @@
  * 见 car_ui_key.h 的语义说明。按键解码与队列都在 car_link，本文件只做
  * “键值 -> 界面动作”的翻译
  *
- * 设置页打开且可见时（Qt settingsPageOpen && speed < 5）：
+ * 设置页打开且可见时（settingsPageOpen && speed < 5）：
  *   23 交给设置页，19/20/21/22/26 交给设置页，13 返回上级，
- *   31 被屏蔽（Qt 设置页打开时不切样式）。
+ *   31 被屏蔽（设置页打开时不切样式）。
  *   版本信息/ECO 历史详情例外：任意短按或长按只返回上一层。
  * 尚未收到速度帧时 23 也允许打开，避免“按键被静默吞掉”。
  */
@@ -18,7 +18,7 @@
 #include "ui/ui_node.h"
 #include "ui/overlays/ui_upgrade_popup.h"
 
-/* Qt 键值（Handler.js keyNames 下标） */
+/* 键值（Handler.js keyNames 下标） */
 #define KEY_BACK_HOME 13U
 #define KEY_UP 19U
 #define KEY_DOWN 20U
@@ -28,17 +28,17 @@
 #define KEY_NEXT_OR_BACK 26U
 #define KEY_STYLE_SWITCH 31U
 
-/* Qt pressed 取值 */
+/* pressed 取值 */
 #define KEY_RELEASED 0U
 #define KEY_SHORT 1U
 #define KEY_LONG 2U
 
-/* Qt main.qml：车速低于 5 才允许打开设置 */
+/* main.qml：车速低于 5 才允许打开设置 */
 #define SETTINGS_SPEED_LIMIT 5U
 
 static car_key_event_t s_events[CAR_LINK_KEY_DEPTH];
 
-/* 设置页是否可见（Qt：settingsPageOpen && speed < 5） */
+/* 设置页是否可见（settingsPageOpen && speed < 5） */
 static bool settings_visible(void)
 {
     return ui_app_settings_is_open() && ui_app_settings_visible();
@@ -111,7 +111,7 @@ static bool map_key(const car_key_event_t *evt, ui_dispatch_ctx_t *ctx,
         *ui_code = UI_KEY_RIGHT;
         return true;
     case KEY_NEXT_OR_BACK:
-        /* Qt：设置页可见时 setNextOrBackIndex，否则无动作 */
+        /* 设置页可见时 setNextOrBackIndex，否则无动作 */
         if(in_settings) {
             ui_app_settings_next_or_back();
         }

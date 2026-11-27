@@ -19,6 +19,10 @@
 #define LV_USE_DRAW_SW 1
 #define LV_DRAW_SW_DRAW_UNIT_CNT 1
 
+/* Keep decoded dashboard layers across SDL redraws, as on the board. */
+#define LV_CACHE_DEF_SIZE (16 * 1024 * 1024)
+#define LV_IMAGE_HEADER_CACHE_DEF_CNT 64
+
 /* ---------------- 日志 ---------------- */
 #define LV_USE_LOG 1
 #define LV_LOG_LEVEL LV_LOG_LEVEL_WARN

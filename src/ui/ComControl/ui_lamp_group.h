@@ -21,7 +21,7 @@ extern "C" {
 #endif
 
 /* 单组最多灯数 / 单灯最多图标数 */
-#define UI_LAMP_GROUP_MAX 24
+#define UI_LAMP_GROUP_MAX 32
 #define UI_LAMP_GROUP_VARIANTS 4
 
 /*

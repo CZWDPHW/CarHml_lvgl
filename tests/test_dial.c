@@ -187,7 +187,7 @@ static bool has_text(lv_obj_t *parent, const char *text)
     return false;
 }
 
-static void test_page_lifecycle(void)
+static void test_page_lifecycle(lv_display_t *display)
 {
     car_state_view_t view = {0};
     uint16_t baseline = lv_anim_count_running();
@@ -199,8 +199,12 @@ static void test_page_lifecycle(void)
     for(unsigned i = 0; i < 3; ++i) {
         CHECK(ui_app_set_style("forester1"));
         ui_app_apply(&view);
-        advance(40);
-        CHECK(lv_anim_count_running() == baseline + 2);
+        /* Exercise deletion before the first flush and during both sweep legs. */
+        if(i > 0) {
+            lv_refr_now(display);
+            advance(i == 1 ? 40 : 800);
+        }
+        CHECK(lv_anim_count_running() == baseline + (i > 0));
         CHECK(ui_app_set_style("general1"));
         CHECK(lv_anim_count_running() == baseline);
         CHECK(has_text(ui_app_current_root(), "SPEED: 100 km/h"));
@@ -215,11 +219,84 @@ static void test_page_lifecycle(void)
         ui_app_apply(&view);
     }
     CHECK(ui_app_set_style("forester1"));
-    CHECK(lv_anim_count_running() == baseline + 2);
+    CHECK(lv_anim_count_running() == baseline);
     ui_app_deinit();
     CHECK(lv_anim_count_running() == baseline);
     advance(200);
     CHECK(lv_anim_count_running() == baseline);
+}
+
+static uint32_t flushed_pixels;
+
+static void count_flush(lv_display_t *display, const lv_area_t *area, uint8_t *map)
+{
+    (void)map;
+    flushed_pixels += lv_area_get_size(area);
+    lv_display_flush_ready(display);
+}
+
+static void test_driving(lv_display_t *display)
+{
+    static uint32_t buf[1920 * 180];
+    lv_display_set_buffers(display, buf, NULL, sizeof(buf), LV_DISPLAY_RENDER_MODE_PARTIAL);
+    lv_display_set_flush_cb(display, count_flush);
+    car_state_view_t view = {0};
+    view.has_data = true;
+    view.state.speed_rpm.valid = true;
+    CHECK(ui_app_init());
+    CHECK(ui_app_set_style("forester1"));
+    lv_obj_t *page = ui_app_current_root();
+    lv_obj_t *speed = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
+    lv_obj_t *rpm = lv_obj_get_child(lv_obj_get_child(page, 1), 1);
+
+    lv_refr_now(display);
+    CHECK(lv_image_get_rotation(speed) == 1650 && lv_image_get_rotation(rpm) == 1800);
+    advance(400);
+    CHECK(lv_image_get_rotation(speed) > 1650 && lv_image_get_rotation(rpm) < 1800);
+    advance(400);
+    CHECK(lv_image_get_rotation(speed) == 150 && lv_image_get_rotation(rpm) == 3480);
+    advance(400);
+    view.state.speed_rpm.speed_kph = 32;
+    view.state.speed_rpm.engine_rpm = 900;
+    ui_app_apply(&view);
+    advance(400);
+    CHECK(lv_image_get_rotation(speed) == 1890 && lv_image_get_rotation(rpm) == 1584);
+
+    for(unsigned i = 0; i < 30; ++i) {
+        int32_t previous_speed = lv_image_get_rotation(speed);
+        int32_t previous_rpm = lv_image_get_rotation(rpm);
+        lv_tick_inc(16);
+        view.state.speed_rpm.speed_kph = 40 + i;
+        view.state.speed_rpm.engine_rpm = 1000 + 50 * i;
+        ui_app_apply(&view); /* Input before animation sampling, as on the board. */
+        lv_refr_now(display);
+        if(i > 0) {
+            CHECK(lv_image_get_rotation(speed) > previous_speed);
+            CHECK(lv_image_get_rotation(rpm) < previous_rpm);
+        }
+    }
+    advance(100);
+    view.state.gear.valid = true;
+    strcpy(view.state.gear.text, "D");
+    ui_app_apply(&view);
+    lv_refr_now(display);
+    /* Every pose within a 600ms cycle repaints only road and wheel regions. */
+    for(unsigned i = 1; i <= 16; ++i) {
+        lv_tick_inc(i % 2 == 1 ? 38 : 37);
+        flushed_pixels = 0;
+        ui_app_apply(&view);
+        lv_refr_now(display);
+        CHECK(flushed_pixels > 0 && flushed_pixels < 80000);
+    }
+    strcpy(view.state.gear.text, "P");
+    ui_app_apply(&view);
+    lv_refr_now(display);
+    lv_tick_inc(150);
+    flushed_pixels = 0;
+    ui_app_apply(&view);
+    lv_refr_now(display);
+    CHECK(flushed_pixels == 0);
+    ui_app_deinit();
 }
 
 int main(void)
@@ -227,12 +304,13 @@ int main(void)
     lv_init();
     lv_display_t *display = lv_display_create(1920, 720);
     if(display == NULL) return 1;
+    test_driving(display);
+    test_page_lifecycle(display);
     lv_display_delete_refr_timer(display);
     test_same_target();
     test_redirect();
     test_sixteen_ms_steps();
     test_components();
-    test_page_lifecycle();
     lv_display_delete(display);
     lv_deinit();
     printf("指针插值回归：%d 项检查，%d 项失败\n", g_checks, g_failures);

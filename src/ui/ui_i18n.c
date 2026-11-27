@@ -30,6 +30,9 @@ static const char *const words[][2] = {
 
     /* Short term rows and eco average */
     {"TRIP DIST ", "行驶距离 "},
+    {"AVG SPEED", "平均车速"},
+    {"AVG FUEL", "平均油耗"},
+    {"RANGE", "续航"},
     {"AVG SPEED ", "平均车速 "},
     {"DRIVE TIME ", "行驶时间 "},
     {"AVG FUEL ", "平均油耗 "},

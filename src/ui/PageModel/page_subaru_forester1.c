@@ -2,7 +2,7 @@
  * page_subaru_forester1.c - Style1 主表盘（对应 PageSubaruForester1.qml）
  *
  * 坐标全部来自 Qt 的 PageSubaruForester1.qml，
- * 0.975 的页面缩放由 ui_page_create 统一处理。
+ * 1920×720 屏幕按设计尺寸直接绘制。
  */
 #include "ui/ui_node.h"
 #include "ui/ui_common.h"
@@ -42,18 +42,35 @@
 #include "carmw/car_settings.h"
 
 #include <stddef.h>
-/* 中心车辆视图：Qt amCount 1~4 共 4 帧，150ms 一换 */
-#define CAR_FRAME_COUNT     4
-#define CAR_FRAME_MS        150
+/* Four original poses per 600 ms loop, with intermediate wheel/road frames. */
+#define CAR_CYCLE_MS 600U
+#define CAR_CLIP_W 660
+
+static const struct {
+    const char *path;
+    int16_t x;
+    int16_t y;
+} s_car_layers[] = {
+#include "forester_motion.inc"
+    {UI_IMG("SubaruForester/navigation/cropped/lun_Color_mask.png"), 130, 65},
+    {UI_IMG("SubaruForester/navigation/cropped/Deng_01.png"), 328, 58},
+    {UI_IMG("SubaruForester/navigation/cropped/Deng_02.png"), 337, 99},
+    {UI_IMG("SubaruForester/navigation/cropped/Deng_03.png"), 474, 94},
+};
+
+enum {
+    CAR_LAYER_COUNT = sizeof(s_car_layers) / sizeof(s_car_layers[0]),
+    CAR_MASK = CAR_LAYER_COUNT - 4,
+    CAR_WIDTH_LAMP, CAR_TURN_LEFT, CAR_TURN_RIGHT
+};
 /* 中心卡片数量上限（Qt pageModel 最多 10 张） */
-#define UI_CARD_MAX  10
+enum {
+    CARD_NAV, CARD_TRIP, CARD_4I, CARD_TIRE, CARD_CHASSIS,
+    CARD_SHORT_TERM, CARD_INSTANT, CARD_ECO, CARD_MUSIC, CARD_CONNECT, UI_CARD_MAX
+};
 #define UI_CARD_NONE 0xFFU
 
-/*
- * 注册序号 → 设置位（CAR_SETTINGS_CARD_*）。
- * 注册序号即创建顺序：导航 / 行程 / 4x4-i / 胎压 / 底盘 / 短期 / 油耗 / 经济 / 多媒体 / 互联，
- * 而设置列表里行程排在 4x4-i、胎压之后，所以 1~3 号需要做置换。
- */
+/* Tab order differs from the settings bitmap. */
 static const uint8_t s_card_setting_bit[UI_CARD_MAX] = {
     0U, 4U, 1U, 2U, 3U, 5U, 6U, 7U, 8U, 9U
 };
@@ -63,6 +80,9 @@ typedef struct {
     ui_node_t base;
     speed_forester1_t speed;
     rotate_forester1_t rotate;
+    ui_dial_sweep_t sweep;
+    int32_t live_speed_kph, live_rpm;
+    bool mile;
     fuel_forester1_t fuel;
     water_forester1_t water;
     ui_gear_t gear;
@@ -75,18 +95,13 @@ typedef struct {
     ui_lamp_row_t top_lamps;
      ui_cruise_t cruise;
     ui_small_door_t mini_door;
-    /* 中心车辆视图：4 帧资源常驻，靠 HIDDEN 标志切换 */
+    /* 中心车辆视图：静态车身与局部动画条带 */
     lv_obj_t *car_clip;
-    lv_obj_t *car_lane[CAR_FRAME_COUNT];
-    lv_obj_t *car_body[CAR_FRAME_COUNT];
-    lv_obj_t *car_mask;
-    lv_obj_t *car_width_lamp;
-    lv_obj_t *car_turn_left;
-    lv_obj_t *car_turn_right;
-    uint8_t car_frame;        /* 当前帧 0~3 */
+    lv_obj_t *car_layers[CAR_LAYER_COUNT];
+    uint8_t car_frame;        /* 当前显示帧 */
     bool right_hand_drive;
     uint8_t car_running;      /* 帧动画是否运行 */
-    uint32_t car_frame_tick;  /* 上一帧时间戳 */
+    uint32_t car_frame_tick;  /* 当前动画周期起点 */
     uint8_t car_color_applied; /* 车身染色是否已生效（0 未染色） */
     uint8_t car_color_r;
     uint8_t car_color_g;
@@ -105,14 +120,11 @@ typedef struct {
     connect_card_t connect;
     /* 卡片注册表：顺序即页签顺序，0 = 导航（车辆视图） */
     lv_obj_t *cards[UI_CARD_MAX];
-    lv_area_t card_orig[UI_CARD_MAX]; /* 卡片原始区域（x1,y1,x2,y2），隐藏后用于还原 */
-    uint8_t card_count;
     uint8_t card_index;     /* 当前卡的注册序号，UI_CARD_NONE 表示无可见卡 */
-    uint8_t card_layout_initialized;
     uint32_t card_mask;     /* 已生效的设置位图，变化时重建可见集合 */
 
     /* ECO 指示图标：Qt IconGeneral(350,380) 在左表盘容器内，无故障码 */
-    lv_obj_t *eco_lamp;
+    // lv_obj_t *eco_lamp;
 
     /* Set 徽标：Qt IconSet，白底圆角 + "set"，由 cruise_state bit1 控制显隐 */
     lv_obj_t *set_badge;
@@ -168,7 +180,7 @@ static const ui_lamp_group_item_t s_left_lamp_items[] = {
 
     /* 前大灯随动转向 (122,216) 64×64，码 210 */
     { .variants = {{"WarnIcon/210.png", 210U, 0U}}, .variant_count = 1,
-      .x = 288, .y = 295, .w = 64, .h = 64 },
+      .x = 297, .y = 305, .w = 0, .h = 0 },
 
     /* EyeSight 警告/暂停 (176,216) 64×64，码 216 / 228 */
     { .variants = {{"WarnIcon/216.png", 216U, 0U},
@@ -179,6 +191,29 @@ static const ui_lamp_group_item_t s_left_lamp_items[] = {
     { .variants = {{"WarnIcon/anti-collision_r.png", 107U, 0U},
                    {"WarnIcon/anti-collision.png", 108U, 0U}},
       .variant_count = 2, .x = 454, .y = 191, .w = 52, .h = 52 },
+
+      //车内有钥匙
+    { .variants = {{"WarnIcon/70.png", 70U, 0U}}, .variant_count = 1,
+      .x = 514, .y = 205, .w = 0, .h = 0 },
+
+      //下坡辅助故障
+    { .variants = {{"WarnIcon/153.png", 153U, 0U}}, .variant_count = 1,
+      .x = 574, .y = 197, .w = 0, .h = 0 },
+
+    { .variants = {{"WarnIcon/186.png", 186U, 0U}}, .variant_count = 1,
+      .x = 514, .y = 247, .w = 0, .h = 0 },
+
+      //油量低
+    { .variants = {{"WarnIcon/198.png", 198U, 0U}}, .variant_count = 1,
+      .x = 574, .y = 257, .w = 0, .h = 0 },
+
+    //212
+    { .variants = {{"WarnIcon/212.png", 212U, 0U}}, .variant_count = 1,
+      .x = 540, .y = 377, .w = 0, .h = 0 },
+
+    //209
+    { .variants = {{"WarnIcon/209.png", 209U, 0U}}, .variant_count = 1,
+      .x = 540, .y = 437, .w = 0, .h = 0 },
 
     /* 坡路自动驻车报警 (226,112) 64×64，码 207 */
     { .variants = {{"WarnIcon/207.png", 207U, 0U}}, .variant_count = 1,
@@ -202,9 +237,8 @@ static const ui_lamp_group_item_t s_left_lamp_items[] = {
     { .variants = {{"WarnIcon/8.png", 8U, 0U}}, .variant_count = 1,
       .x = 296, .y = 349, .w = 64, .h = 64 },
 
-    /* 后差速器油温高 (196,270) 64×64，码 204 */
-    { .variants = {{"WarnIcon/204.png", 204U, 0U}}, .variant_count = 1,
-      .x = 362, .y = 349, .w = 64, .h = 64 },
+    { .variants = {{"WarnIcon/211.png", 211U, 0U}}, .variant_count = 1,
+      .x = 362, .y = 349, .w = 44, .h = 44 },
 
     /* 智能模式 (136,340) 52×52，码 232 绿 / 233 黄 / 234 红 */
     { .variants = {{"WarnIcon/smart_g.png", 232U, 0U},
@@ -225,6 +259,12 @@ static const ui_lamp_group_item_t s_left_lamp_items[] = {
                    {"WarnIcon/14.png", 14U, 0U}},
       .variant_count = 2, .x = 354, .y = 507, .w = 54, .h = 54 },
 
+    { .variants = {{"WarnIcon/64.png", 64U, 0U}},
+      .variant_count = 1, .x = 414, .y = 507, .w = 54, .h = 54 },
+
+    { .variants = {{"WarnIcon/44.png", 44U, 0U}},
+      .variant_count = 1, .x = 470, .y = 507, .w = 54, .h = 54 },
+
     /* EPS 助力转向（Item 40,480 内）52×52，码 6 */
     { .variants = {{"WarnIcon/eps_faulty.png", 6U, 0U}}, .variant_count = 1,
       .x = 40, .y = 480, .w = 52, .h = 52 },
@@ -238,15 +278,17 @@ static const ui_lamp_group_item_t s_left_lamp_items[] = {
                    {"WarnIcon/P59_y.png", 129U, 0U},
                    {"WarnIcon/P59_r.png", 173U, 0U}},
       .variant_count = 3, .x = 100, .y = 590, .w = 52, .h = 52 },
+
+    {.variants={{"WarnIcon/eco.png",204U,0U}},.variant_count=1,
+       .x=516,.y=459,.w=0,.h=0},
 };
 
 /*
  * 右表盘灯群（Qt 中为 ForesterRotate1 的子项，表盘原点 1134,79）
  * 表项顺序与 Qt 声明顺序一致，保证重叠灯的 z 序相同。
- * 未接入的三项：
+ * 未接入的俩项：
  *   baoyang（保养，Qt 码 290 超出 uint8_t 故障码范围）
  *   coolant（冷却液，Qt 中码 232 同时绑定 coolant 与 smart，后定义者生效，实际由智能模式灯占用）
- *   eco（环保图标，由设置项 ecoEnable/ecoIndicator 驱动，不属于故障码）
  */
 static ui_lamp_group_t s_right_lamps;
 
@@ -264,6 +306,10 @@ static const ui_lamp_group_item_t s_right_lamp_items[] = {
                    {"WarnIcon/READY_r.png", 140U, 0U},
                    {"WarnIcon/acc_ready.png", 241U, 0U}},
       .variant_count = 3, .x = 1492, .y = 345, .w = 64, .h = 64 },
+
+      //后差速锁
+    { .variants = {{"WarnIcon/four_35.png", 35U, 0U}}, .variant_count = 1,
+      .x = 1360, .y = 309, .w = 0, .h = 0 },
 
     /* 全时四驱 AWD (428,216) 64×64，码 203 */
     { .variants = {{"WarnIcon/203.png", 203U, 0U}}, .variant_count = 1,
@@ -402,40 +448,20 @@ static void tach_gauge_create(lv_obj_t *parent, s1_page_t *ui)
  *   StackLayout(553,140,814,509) → Loader 居中 900x620 (偏移 -43,-55.5)
  *   → item.x=-40, item.y=-180 → item 左上角 (470,-95.5)
  *   → 图片在 item 内 (170,330)，裁剪 sourceClipRect(170,330,660,340)
- * 换算到页面坐标：容器 (640,235)，尺寸 660x340，源图偏移 (-170,-330)。
+ * 换算到页面坐标：容器 (640,235)，原图裁剪区域 (170,330,660,340)。
  *
  * 图层顺序与 Qt 一致：车道 → 车身 → 颜色遮罩 → 示宽灯 → 左右转向灯。
  * 右舵镜像限于本裁剪区域；900-170-660+100=170，区域位置保持不变。
  */
-static const char *const s_car_lane_paths[CAR_FRAME_COUNT] = {
-    UI_IMG("SubaruForester/navigation/CheDao_01.png"),
-    UI_IMG("SubaruForester/navigation/CheDao_02.png"),
-    UI_IMG("SubaruForester/navigation/CheDao_03.png"),
-    UI_IMG("SubaruForester/navigation/CheDao_04.png"),
-};
-
-static const char *const s_car_body_paths[CAR_FRAME_COUNT] = {
-    UI_IMG("SubaruForester/navigation/lun_01.png"),
-    UI_IMG("SubaruForester/navigation/lun_02.png"),
-    UI_IMG("SubaruForester/navigation/lun_03.png"),
-    UI_IMG("SubaruForester/navigation/lun_04.png"),
-};
-
-/* 只显示指定帧：8 张图一次性创建好，切换时仅改可见性，不重建对象 */
 static void car_view_show_frame(s1_page_t *ui, uint8_t frame)
 {
-    uint8_t i;
-
-    for(i = 0U; i < CAR_FRAME_COUNT; ++i) {
-        if(i == frame) {
-            lv_obj_remove_flag(ui->car_lane[i], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_remove_flag(ui->car_body[i], LV_OBJ_FLAG_HIDDEN);
-        }
-        else {
-            lv_obj_add_flag(ui->car_lane[i], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_add_flag(ui->car_body[i], LV_OBJ_FLAG_HIDDEN);
-        }
+    if(frame == ui->car_frame) return;
+    for(unsigned i = 1; i < CAR_MASK; ++i) {
+        lv_obj_t *strip = ui->car_layers[i];
+        int32_t height = lv_image_get_src_height(strip) / (int32_t)CAR_FRAME_COUNT;
+        lv_image_set_offset_y(strip, -height * frame);
     }
+    ui->car_frame = frame;
 }
 
 /* 创建中心车辆视图，初始停在第 1 帧（Qt 的 amCount = 1） */
@@ -448,23 +474,19 @@ static void central_card_create(lv_obj_t *parent, s1_page_t *ui)
     lv_obj_add_flag(ui->car_clip, LV_OBJ_FLAG_IGNORE_LAYOUT);
     lv_obj_remove_style_all(ui->car_clip);
     lv_obj_remove_flag(ui->car_clip, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_size(ui->car_clip, 660, 340);
+    lv_obj_set_size(ui->car_clip, CAR_CLIP_W, 340);
     lv_obj_set_pos(ui->car_clip, 87, 95);   /* 页面 (640,235) 减去容器原点 (553,140) */
 
-    /* 车道帧 → 车身帧 → 颜色遮罩 */
-    for(i = 0U; i < CAR_FRAME_COUNT; ++i) {
-        ui->car_lane[i] = add_image(ui->car_clip, s_car_lane_paths[i],
-                                    -170, -330);
+    for(i = 0U; i < CAR_LAYER_COUNT; ++i) {
+        ui->car_layers[i] = add_image(ui->car_clip, s_car_layers[i].path,
+                                      s_car_layers[i].x, s_car_layers[i].y);
+        if(i > 0 && i < CAR_MASK) {
+            lv_obj_t *strip = ui->car_layers[i];
+            lv_image_set_inner_align(strip, LV_IMAGE_ALIGN_TOP_LEFT);
+            lv_obj_set_size(strip, lv_image_get_src_width(strip),
+                            lv_image_get_src_height(strip) / (int32_t)CAR_FRAME_COUNT);
+        }
     }
-
-    for(i = 0U; i < CAR_FRAME_COUNT; ++i) {
-        ui->car_body[i] = add_image(ui->car_clip, s_car_body_paths[i],
-                                    -170, -330);
-    }
-
-    ui->car_mask = add_image(ui->car_clip,
-                             UI_IMG("SubaruForester/navigation/lun_Color_mask.png"),
-                             -170, -330);
 
     /*
      * 车身染色（对应 NavigationForester.qml 的 Blend multiply）：
@@ -473,33 +495,21 @@ static void central_card_create(lv_obj_t *parent, s1_page_t *ui)
      * Qt 在剪影层上用 multiply 混合纯色 Rectangle；这里等价的做法是把
      * 纯色以 multiply 叠到剪影上，剪影 alpha 决定染色范围。
      */
-    lv_obj_set_style_blend_mode(ui->car_mask, LV_BLEND_MODE_MULTIPLY, 0);
+    lv_obj_set_style_blend_mode(ui->car_layers[CAR_MASK], LV_BLEND_MODE_MULTIPLY, 0);
     /* 未收到颜色前不染色，保持素材原色（Qt 未设置时同样是素材色） */
-    lv_obj_set_style_image_recolor_opa(ui->car_mask, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_image_recolor_opa(ui->car_layers[CAR_MASK], LV_OPA_TRANSP, 0);
 
-    /* 示宽灯与左右转向灯：同为整图叠加，靠可见性亮灭 */
-    ui->car_width_lamp = add_image(ui->car_clip,
-                                   UI_IMG("SubaruForester/navigation/Deng_01.png"),
-                                   -170, -330);
-    ui->car_turn_left = add_image(ui->car_clip,
-                                  UI_IMG("SubaruForester/navigation/Deng_02.png"),
-                                  -170, -330);
-    ui->car_turn_right = add_image(ui->car_clip,
-                                   UI_IMG("SubaruForester/navigation/Deng_03.png"),
-                                   -170, -330);
-
-    lv_obj_add_flag(ui->car_width_lamp, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(ui->car_turn_left, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_add_flag(ui->car_turn_right, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui->car_layers[CAR_WIDTH_LAMP], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui->car_layers[CAR_TURN_LEFT], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(ui->car_layers[CAR_TURN_RIGHT], LV_OBJ_FLAG_HIDDEN);
 
     ui->car_frame = 0U;
     ui->car_running = 0U;
-    car_view_show_frame(ui, 0U);
 }
 
 /*
  * 中心车辆视图动态部分
- *   帧轮播：车速 > 0 且非 P 挡，150ms 一帧，停车时停在当前帧（同 Qt runTimer）
+ *   帧轮播：车速 > 0 且非 P 挡，600ms 一轮，停车时停在当前帧（同 Qt runTimer）
  *   示宽灯：与顶部灯排示廓灯同源（0x02 码 12）
  *   转向灯：复用顶部转向灯的左右灯态，500ms 半周期、1000ms 完整周期
  */
@@ -508,7 +518,7 @@ static void car_view_apply_color(s1_page_t *ui, const car_color_t *color)
 {
     if(!color->valid) {
         if(ui->car_color_applied != 0U) {
-            lv_obj_set_style_image_recolor_opa(ui->car_mask, LV_OPA_TRANSP, 0);
+            lv_obj_set_style_image_recolor_opa(ui->car_layers[CAR_MASK], LV_OPA_TRANSP, 0);
             ui->car_color_applied = 0U;
         }
         return;
@@ -518,9 +528,9 @@ static void car_view_apply_color(s1_page_t *ui, const car_color_t *color)
         return;
     }
     lv_obj_set_style_image_recolor(
-        ui->car_mask,
+        ui->car_layers[CAR_MASK],
         lv_color_make(color->red, color->green, color->blue), 0);
-    lv_obj_set_style_image_recolor_opa(ui->car_mask, LV_OPA_COVER, 0);
+    lv_obj_set_style_image_recolor_opa(ui->car_layers[CAR_MASK], LV_OPA_COVER, 0);
     ui->car_color_applied = 1U;
     ui->car_color_r = color->red;
     ui->car_color_g = color->green;
@@ -531,12 +541,20 @@ static void car_view_apply(s1_page_t *ui, const car_state_t *st)
 {
     uint32_t now = lv_tick_get();
 
-    ui_small_door_set_right_hand_drive(&ui->mini_door, st->right_hand_drive);
     if(ui->right_hand_drive != st->right_hand_drive) {
         bool applied = true;
-        for(uint32_t i = 0; i < lv_obj_get_child_count(ui->car_clip); ++i) {
-            if(!ui_assets_mirror_image(lv_obj_get_child(ui->car_clip, i),
-                                       st->right_hand_drive, 170, 330, 660, 340)) applied = false;
+        for(unsigned i = 0; i < CAR_LAYER_COUNT; ++i) {
+            lv_obj_t *image = ui->car_layers[i];
+            int32_t width = lv_image_get_src_width(image);
+            int32_t x = s_car_layers[i].x;
+            if(ui_assets_mirror_image(image, st->right_hand_drive, 0, 0,
+                                      width, lv_image_get_src_height(image))) {
+                lv_obj_set_pos(image, st->right_hand_drive ? CAR_CLIP_W - x - width : x,
+                               s_car_layers[i].y);
+            }
+            else {
+                applied = false;
+            }
         }
         if(applied) ui->right_hand_drive = st->right_hand_drive;
     }
@@ -546,14 +564,14 @@ static void car_view_apply(s1_page_t *ui, const car_state_t *st)
        st->gear.valid && st->gear.text[0] != 'P' && st->gear.text[0] != 'p') {
         if(ui->car_running == 0U) {
             ui->car_running = 1U;
-            ui->car_frame = 0U;
             ui->car_frame_tick = now;
             car_view_show_frame(ui, 0U);
         }
-        else if(lv_tick_elaps(ui->car_frame_tick) >= CAR_FRAME_MS) {
-            ui->car_frame_tick = now;
-            ui->car_frame = (uint8_t)((ui->car_frame + 1U) % CAR_FRAME_COUNT);
-            car_view_show_frame(ui, ui->car_frame);
+        else {
+            uint32_t elapsed = now - ui->car_frame_tick;
+            uint32_t phase = elapsed % CAR_CYCLE_MS;
+            ui->car_frame_tick += elapsed - phase;
+            car_view_show_frame(ui, (uint8_t)(phase * CAR_FRAME_COUNT / CAR_CYCLE_MS));
         }
     }
     else {
@@ -563,10 +581,10 @@ static void car_view_apply(s1_page_t *ui, const car_state_t *st)
     /* 示宽灯：Qt 绑 iconPositionLight.show，即顶部灯排的示廓灯 */
     if(st->warnings.valid) {
         if(car_state_warning_level(st, 12U) != 0U) {
-            lv_obj_remove_flag(ui->car_width_lamp, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(ui->car_layers[CAR_WIDTH_LAMP], LV_OBJ_FLAG_HIDDEN);
         }
         else {
-            lv_obj_add_flag(ui->car_width_lamp, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(ui->car_layers[CAR_WIDTH_LAMP], LV_OBJ_FLAG_HIDDEN);
         }
     }
 
@@ -574,33 +592,78 @@ static void car_view_apply(s1_page_t *ui, const car_state_t *st)
     if(st->turn.valid) {
         if(ui_lamp_get_state(st->right_hand_drive ? &ui->turn_signal.right :
                             &ui->turn_signal.left) == UI_LAMP_ON) {
-            lv_obj_remove_flag(ui->car_turn_left, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(ui->car_layers[CAR_TURN_LEFT], LV_OBJ_FLAG_HIDDEN);
         }
         else {
-            lv_obj_add_flag(ui->car_turn_left, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(ui->car_layers[CAR_TURN_LEFT], LV_OBJ_FLAG_HIDDEN);
         }
 
         if(ui_lamp_get_state(st->right_hand_drive ? &ui->turn_signal.left :
                             &ui->turn_signal.right) == UI_LAMP_ON) {
-            lv_obj_remove_flag(ui->car_turn_right, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(ui->car_layers[CAR_TURN_RIGHT], LV_OBJ_FLAG_HIDDEN);
         }
         else {
-            lv_obj_add_flag(ui->car_turn_right, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_add_flag(ui->car_layers[CAR_TURN_RIGHT], LV_OBJ_FLAG_HIDDEN);
         }
     }
 }
 
-/* 注册一张中心卡片：记录根对象及原始区域，可见性由 card_show 统一管理 */
-static void card_register(s1_page_t *ui, lv_obj_t *root)
+/* Keep tab indices stable while each unvisited tab contains only an empty object. */
+static lv_obj_t *ensure_card(s1_page_t *ui, uint8_t index)
 {
-    if(root == NULL || ui->card_count >= UI_CARD_MAX) {
-        return;
+    if(ui->cards[index]) return ui->cards[index];
+    lv_obj_t *slot = lv_obj_get_child(ui->central_stack, index);
+    lv_obj_t *root;
+    switch(index) {
+    case CARD_NAV:
+        central_card_create(ui->central_stack, ui);
+        root = ui->car_clip;
+        break;
+    case CARD_TRIP:
+        itinerary_card_create(&ui->itin, ui->central_stack);
+        root = ui->itin.root;
+        break;
+    case CARD_4I:
+        page4i_card_create(&ui->card4i, ui->central_stack);
+        root = ui->card4i.root;
+        break;
+    case CARD_TIRE:
+        tire_card_create(&ui->tire, ui->central_stack);
+        root = ui->tire.root;
+        break;
+    case CARD_CHASSIS:
+        chassis_card_create(&ui->chassis, ui->central_stack);
+        root = ui->chassis.root;
+        break;
+    case CARD_SHORT_TERM:
+        short_term_card_create(&ui->short_term, ui->central_stack);
+        root = ui->short_term.root;
+        break;
+    case CARD_INSTANT:
+        instant_fuel_card_create(&ui->instant_fuel, ui->central_stack);
+        root = ui->instant_fuel.root;
+        break;
+    case CARD_ECO:
+        eco_card_create(&ui->eco, ui->central_stack);
+        root = ui->eco.root;
+        break;
+    case CARD_MUSIC:
+        music_card_create(&ui->music, ui->central_stack);
+        root = ui->music.root;
+        break;
+    case CARD_CONNECT:
+        connect_card_create(&ui->connect, ui->central_stack);
+        root = ui->connect.root;
+        break;
+    default: return NULL;
     }
-
-    lv_area_set(&ui->card_orig[ui->card_count], lv_obj_get_x(root), lv_obj_get_y(root),
-                lv_obj_get_x(root) + lv_obj_get_width(root) - 1,
-                lv_obj_get_y(root) + lv_obj_get_height(root) - 1);
-    ui->cards[ui->card_count++] = root;
+    if(root) {
+        lv_obj_delete(slot);
+        lv_obj_move_to_index(root, index);
+        lv_obj_add_flag(root, LV_OBJ_FLAG_HIDDEN);
+        ui->cards[index] = root;
+    }
+    return root;
 }
 
 static bool card_enabled(const s1_page_t *ui, uint8_t index)
@@ -608,39 +671,14 @@ static bool card_enabled(const s1_page_t *ui, uint8_t index)
     return (ui->card_mask & (UINT32_C(1) << s_card_setting_bit[index])) != 0U;
 }
 
-static void card_set_mask(s1_page_t *ui, uint32_t mask);
-
-/* 切换中心卡片：等价 Qt StackLayout 的 currentIndex，同一时刻最多显示一张。
- * 容器是 flex 布局，隐藏子对象会被 flex 跳过、后面的卡片整体前移，
- * 所以这里关掉布局、卡片全部绝对定位，隐藏只看 HIDDEN 标志，不去动尺寸。 */
 static void card_show(s1_page_t *ui, uint8_t index)
 {
-    uint8_t i;
-
-    if(index != UI_CARD_NONE && index >= ui->card_count) {
-        return;
-    }
-
-    if(!ui->card_layout_initialized) {
-        lv_obj_set_layout(ui->central_stack, LV_LAYOUT_NONE);
-        for(i = 0U; i < ui->card_count; ++i) {
-            lv_obj_set_pos(ui->cards[i], ui->card_orig[i].x1,
-                           ui->card_orig[i].y1);
-            if(i != index) {
-                lv_obj_add_flag(ui->cards[i], LV_OBJ_FLAG_HIDDEN);
-            }
-        }
-        ui->card_layout_initialized = 1U;
-    }
-    else if(ui->card_index != index) {
-        if(ui->card_index != UI_CARD_NONE && ui->card_index < ui->card_count) {
-            lv_obj_add_flag(ui->cards[ui->card_index], LV_OBJ_FLAG_HIDDEN);
-        }
-        if(index != UI_CARD_NONE) {
-            lv_obj_remove_flag(ui->cards[index], LV_OBJ_FLAG_HIDDEN);
-        }
-    }
-
+    if(ui->card_index == index) return;
+    if(index != UI_CARD_NONE && !ensure_card(ui, index)) return;
+    if(ui->card_index != UI_CARD_NONE)
+        lv_obj_add_flag(ui->cards[ui->card_index], LV_OBJ_FLAG_HIDDEN);
+    if(index != UI_CARD_NONE)
+        lv_obj_remove_flag(ui->cards[index], LV_OBJ_FLAG_HIDDEN);
     ui->card_index = index;
 }
 
@@ -653,13 +691,13 @@ static void card_set_mask(s1_page_t *ui, uint32_t mask)
     uint8_t i;
 
     ui->card_mask = mask;
-    if(ui->card_index != UI_CARD_NONE && ui->card_index < ui->card_count &&
+    if(ui->card_index != UI_CARD_NONE &&
        card_enabled(ui, ui->card_index)) {
         card_show(ui, ui->card_index);
         return;
     }
 
-    for(i = 0U; i < ui->card_count; ++i) {
+    for(i = 0U; i < UI_CARD_MAX; ++i) {
         if(card_enabled(ui, i)) {
             card_show(ui, i);
             return;
@@ -672,10 +710,6 @@ static void card_set_mask(s1_page_t *ui, uint32_t mask)
 static void card_step(s1_page_t *ui, int8_t step)
 {
     uint8_t index;
-
-    if(ui->card_count == 0U) {
-        return;
-    }
 
     /* 掩码已在车况更新时同步；按键路径只同步确有变化的设置值。 */
     {
@@ -690,13 +724,13 @@ static void card_step(s1_page_t *ui, int8_t step)
     }
 
     index = ui->card_index;
-    for(uint8_t n = 0U; n < ui->card_count; ++n) {
+    for(uint8_t n = 0U; n < UI_CARD_MAX; ++n) {
         int32_t next = (int32_t)index + step;
         if(next < 0) {
-            next += (int32_t)ui->card_count;
+            next += (int32_t)UI_CARD_MAX;
         }
-        else if(next >= (int32_t)ui->card_count) {
-            next -= (int32_t)ui->card_count;
+        else if(next >= (int32_t)UI_CARD_MAX) {
+            next -= (int32_t)UI_CARD_MAX;
         }
         index = (uint8_t)next;
         if(card_enabled(ui, index)) {
@@ -706,11 +740,27 @@ static void card_step(s1_page_t *ui, int8_t step)
     }
 }
 
+static void sweep_needles(void *data, int32_t progress)
+{
+    s1_page_t *ui = data;
+    /* The last speed marking is 280 km/h or 170 mph (274 km/h). */
+    int speed = ui_dial_sweep_value(progress, ui->mile ? 274 : 280, ui->live_speed_kph);
+    int rpm = ui_dial_sweep_value(progress, 8000, ui->live_rpm);
+    speed_forester1_apply(&ui->speed, speed, ui->mile);
+    rotate_forester1_apply(&ui->rotate, rpm);
+}
+
 /* 创建整页：按 Qt 的 z 序依次摆放表盘、中央面板、车辆视图与辅助信息 */
 static bool s1_create(ui_node_t *self, lv_obj_t *parent)
 {
     s1_page_t *ui = (s1_page_t *)self;
     lv_obj_t *page = ui_page_create(parent);
+    lv_display_t *display = lv_obj_get_display(page);
+    if(lv_display_get_horizontal_resolution(display) == UI_DESIGN_W &&
+       lv_display_get_vertical_resolution(display) == UI_DESIGN_H) {
+        /* Draw directly to the framebuffer at the design resolution. */
+        lv_obj_set_style_transform_scale(page, LV_SCALE_NONE, 0);
+    }
 
     self->root = page;
 
@@ -734,8 +784,8 @@ static bool s1_create(ui_node_t *self, lv_obj_t *parent)
                                          sizeof(s_bottom_lamp_items[0])));
 
     /* ECO 指示：表盘原点 (166,79) + Qt 子项 (350,380)，默认隐藏 */
-    ui->eco_lamp = add_image(page, UI_IMG("WarnIcon/eco.png"), 516, 459);
-    lv_obj_add_flag(ui->eco_lamp, LV_OBJ_FLAG_HIDDEN);
+    // ui->eco_lamp = add_image(page, UI_IMG("WarnIcon/eco.png"), 516, 459);
+    // lv_obj_add_flag(ui->eco_lamp, LV_OBJ_FLAG_HIDDEN);
 
     /*
      * Set 徽标：Qt IconSet 64×36，Row 中位于 XMode 之后、垂直居中。
@@ -766,43 +816,15 @@ static bool s1_create(ui_node_t *self, lv_obj_t *parent)
 
     /* z=2：中心卡片容器（Qt StackLayout 553,140,814,509），当前显示车辆视图 */
     ui->central_stack = ui_blank_container(page);
+    lv_obj_set_layout(ui->central_stack, LV_LAYOUT_NONE);
     lv_obj_set_size(ui->central_stack, 814, 509);
     lv_obj_set_pos(ui->central_stack, 553, 140);
 
-    /* 车辆视图容器在 stack 内的 (87,95) = 页面 (640,235) */
-    central_card_create(ui->central_stack, ui);
-
-    /* 行程数据卡片：与 Qt 一样作为第 2 页 */
-    (void)itinerary_card_create(&ui->itin, ui->central_stack);
-        /* 4x4-i 卡片：Qt 页签顺序第 2 张 */
-    (void)page4i_card_create(&ui->card4i, ui->central_stack);
-        /* 胎压卡片：Qt 页签顺序第 3 张 */
-    (void)tire_card_create(&ui->tire, ui->central_stack);
-        /* 底盘控制卡片：Qt 页签顺序第 5 张（排在行程数据之后） */
-    (void)chassis_card_create(&ui->chassis, ui->central_stack);
-          /* 短期记忆卡片：Qt 页签顺序第 6 张 */
-    (void)short_term_card_create(&ui->short_term, ui->central_stack);
-         /* 瞬时油耗卡片：Qt 页签顺序第 7 张 */
-    (void)instant_fuel_card_create(&ui->instant_fuel, ui->central_stack);
-        /* 燃油经济性卡片：Qt 页签顺序第 8 张 */
-    (void)eco_card_create(&ui->eco, ui->central_stack);
-           /* 多媒体卡片：Qt 页签顺序第 9 张 */
-    (void)music_card_create(&ui->music, ui->central_stack);
-        /* 互联信息卡片：Qt 页签顺序第 10 张 */
-    (void)connect_card_create(&ui->connect, ui->central_stack);
-
-     /* 注册中心卡片：必须与上面创建顺序一致，0 导航 / 1 行程 / 2 4x4-i / 3 胎压 / 4 底盘 … */
-    card_register(ui, ui->car_clip);
-    card_register(ui, ui->itin.root);
-    card_register(ui, ui->card4i.root);
-    card_register(ui, ui->tire.root);
-    card_register(ui, ui->chassis.root);
-    card_register(ui, ui->short_term.root);
-    card_register(ui, ui->instant_fuel.root);
-    card_register(ui, ui->eco.root);
-    card_register(ui, ui->music.root);
-    card_register(ui, ui->connect.root);
-    ui->card_index = 0U;
+    for(unsigned i = 0; i < UI_CARD_MAX; ++i) {
+        lv_obj_t *slot = ui_blank_container(ui->central_stack);
+        lv_obj_add_flag(slot, LV_OBJ_FLAG_HIDDEN);
+    }
+    ui->card_index = UI_CARD_NONE;
     card_set_mask(ui, ui_app_center_card_mask());
 
         /* 顶部灯排：行高按 Qt 最高子项 64 计算，56/40 图标垂直居中 */
@@ -850,6 +872,9 @@ static bool s1_create(ui_node_t *self, lv_obj_t *parent)
     /* 提示层最后创建，始终位于其他覆盖层之上 */
     (void)ov_tips_create(&ui->ov_tips, page);
 
+    ui->speed.dial.sweep = &ui->sweep;
+    ui->rotate.dial.sweep = &ui->sweep;
+    ui_dial_sweep_arm(&ui->sweep, display, ui, sweep_needles);
     return true;
 }
 
@@ -858,6 +883,7 @@ static void s1_destroy(ui_node_t *self)
 {
     s1_page_t *ui = (s1_page_t *)self;
 
+    ui_dial_sweep_cancel(&ui->sweep, lv_obj_get_display(self->root));
     ov_door_destroy(&ui->ov_door);
     ov_tire_destroy(&ui->ov_tire);
     ov_radar_destroy(&ui->ov_radar);
@@ -871,14 +897,35 @@ static void s1_destroy(ui_node_t *self)
         lv_obj_delete(self->root);
         self->root = NULL;
     }
+    ui_assets_release_image(&ui->turn_signal.left_dsc);
+    ui_assets_release_image(&ui->turn_signal.right_dsc);
+    for(size_t i = 0; i < UI_CRUISE_ICON_COUNT; ++i)
+        ui_assets_release_image(&ui->cruise.dsc[i]);
+    for(size_t i = 0; i < ui->top_lamps.count; ++i) {
+        ui_assets_release_image(&ui->top_lamps.items[i].dsc);
+        ui_assets_release_image(&ui->top_lamps.items[i].dsc_alt);
+    }
 }
 
 /* Qt ismedia：多媒体卡片（PageMusic）当前可见，用于遮挡通用提示 */
 static bool s1_media_visible(const s1_page_t *ui)
 {
-    return ui->card_index != UI_CARD_NONE &&
-           ui->card_index < ui->card_count &&
-           ui->cards[ui->card_index] == ui->music.root;
+    return ui->card_index == CARD_MUSIC;
+}
+
+static void apply_card(s1_page_t *ui, const car_state_t *st)
+{
+    switch(ui->card_index) {
+    case CARD_NAV: car_view_apply(ui, st); break;
+    case CARD_TRIP: itinerary_card_apply(&ui->itin, st); break;
+    case CARD_4I: page4i_card_set_torque(&ui->card4i, 16U, 84U); break;
+    case CARD_TIRE: tire_card_apply(&ui->tire, st); break;
+    case CARD_CHASSIS: chassis_card_apply(&ui->chassis, st); break;
+    case CARD_SHORT_TERM: short_term_card_apply(&ui->short_term, st); break;
+    case CARD_INSTANT: instant_fuel_card_apply(&ui->instant_fuel, st); break;
+    case CARD_ECO: eco_card_apply(&ui->eco, st); break;
+    default: break;
+    }
 }
 
 /* 刷新动态部分：指针角度与油量/水温刻度位置，静态元素不动 */
@@ -898,20 +945,21 @@ static void s1_apply(ui_node_t *self, const car_state_view_t *view)
         return;
     }
 
+    ui->mile = mile;
     if(st->speed_rpm.valid) {
-        /* 车速表：角度换算、刻度文本与单位都在组件内部，这里只送数值与单位 */
-        speed_forester1_apply(&ui->speed, st->speed_rpm.speed_kph, mile);
-
-        /* 转速表同样：角度换算与刻度高亮在组件内部 */
-        rotate_forester1_apply(&ui->rotate, st->speed_rpm.engine_rpm);
+        ui->live_speed_kph = st->speed_rpm.speed_kph;
+        ui->live_rpm = st->speed_rpm.engine_rpm;
+        if(!ui->sweep.active) {
+            /* Sample both live trajectories before redirecting either needle. */
+            lv_anim_refr_now();
+            speed_forester1_apply(&ui->speed, ui->live_speed_kph, mile);
+            rotate_forester1_apply(&ui->rotate, ui->live_rpm);
+        }
     }
 
     /* Qt：y = 108 + (210 - 210 × p / 100)，p=100 时 y=108，p=0 时 y=318 */
     if(st->fuel.valid) {
         fuel_forester1_apply(&ui->fuel, st->fuel.percent);
-        /* 加油口方向图标：Qt 通用油量图标按左/右 + 低油量（icon_state==2）换图 */
-        fuel_forester1_apply_port(&ui->fuel, st->fuel.port_left,
-                                  st->fuel.icon_state);
     }
 
     /* 水温达到 HIGH 及以上时切高温图标，NORMAL 用普通温度计 */
@@ -955,22 +1003,8 @@ static void s1_apply(ui_node_t *self, const car_state_view_t *view)
     if(st->turn.valid) {
         ui_turn_signal_apply(&ui->turn_signal, &st->turn);
     }
-    /* 中心车辆视图：帧轮播 + 示宽灯 + 左右转向灯 */
-    car_view_apply(ui, st);
-    /* 中心卡片：行程数据（0x0C） */
-    itinerary_card_apply(&ui->itin, st);
-        /* 4x4-i：carmw 暂无四驱扭矩帧，先用 Qt 的默认值 168 → 后轮 84%、前轮 16% */
-    page4i_card_set_torque(&ui->card4i, 16U, 84U);
-        /* 胎压：0x0A 数值 + 0x39 单位 */
-    tire_card_apply(&ui->tire, st);
-        /* 底盘控制：0x26 转向角 + 四驱指示 */
-    chassis_card_apply(&ui->chassis, st);
-        /* 短期记忆：0x0E 帧 */
-    short_term_card_apply(&ui->short_term, st);
-        /* 瞬时油耗：0x11 帧 */
-    instant_fuel_card_apply(&ui->instant_fuel, st);
-    /* 燃油经济性：0x0F 帧 + 0x0E 平均油耗 */ 
-    eco_card_apply(&ui->eco, st);
+    ui_small_door_set_right_hand_drive(&ui->mini_door, st->right_hand_drive);
+    apply_card(ui, st);
     /* 巡航数值依赖 0x13，独立于警示灯帧，单独刷新 */
     ui_cruise_apply(&ui->cruise, st);
 
@@ -991,12 +1025,12 @@ static void s1_apply(ui_node_t *self, const car_state_view_t *view)
     }
 
     /* ECO 指示：Qt show = GlobalData.items.ecoEnable && SettingsMgr.ecoIndicator */
-    if(st->eco.valid && st->eco.enabled && st->eco_indicator) {
-        lv_obj_remove_flag(ui->eco_lamp, LV_OBJ_FLAG_HIDDEN);
-    }
-    else {
-        lv_obj_add_flag(ui->eco_lamp, LV_OBJ_FLAG_HIDDEN);
-    }
+    // if(st->eco.valid && st->eco.enabled && st->eco_indicator) {
+    //     lv_obj_remove_flag(ui->eco_lamp, LV_OBJ_FLAG_HIDDEN);
+    // }
+    // else {
+    //     lv_obj_add_flag(ui->eco_lamp, LV_OBJ_FLAG_HIDDEN);
+    // }
 
         if(st->warnings.valid) {
         ui_lamp_row_apply(&ui->top_lamps, st);
@@ -1066,9 +1100,10 @@ static void s1_on_key(ui_node_t *self, const ui_key_event_t *evt)
     case UI_KEY_LEFT:
         card_step(ui, -1);
         break;
-    default:
-        break;
+    default: return;
     }
+    const car_state_t *st = ui_app_current_state();
+    if(st) apply_card(ui, st);
 }
 
 /* PC 演示：媒体数据由 main.c 注入，板端不会走这里 */
@@ -1077,6 +1112,7 @@ static void s1_demo_media(ui_node_t *self, uint8_t mode, const char *title,
 {
     s1_page_t *ui = (s1_page_t *)self;
 
+    if(!ensure_card(ui, CARD_MUSIC)) return;
     music_card_demo_set(&ui->music, mode, title, line1, line2);
 }
 
@@ -1085,6 +1121,7 @@ static void s1_demo_connect(ui_node_t *self, uint8_t state,
 {
     s1_page_t *ui = (s1_page_t *)self;
 
+    if(!ensure_card(ui, CARD_CONNECT)) return;
     connect_card_demo_set(&ui->connect, state, mode_text, bt_name);
 }
 

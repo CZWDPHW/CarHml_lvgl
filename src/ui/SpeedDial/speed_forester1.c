@@ -110,7 +110,6 @@ bool speed_forester1_create(speed_forester1_t *speed, lv_obj_t *parent,
 
     speed->highlight = -1;
     speed->shown_mile = false;
-    speed->shown_valid = false;
 
     if(!ui_assets_load_image(&s_needle, "SubaruForester/speed_point1.png")) {
         return false;
@@ -123,6 +122,11 @@ bool speed_forester1_create(speed_forester1_t *speed, lv_obj_t *parent,
     speed->unit = ui_dial_add_text(&speed->dial, "km/h", 290, 350, UI_TEXT(20));
     ui_dial_add_labels(&speed->dial, s_labels, SPEED_F1_LABEL_COUNT, UI_KONEXY(24),
                        speed->labels, SPEED_F1_LABEL_COUNT);
+
+    for(size_t i = 0; i < SPEED_F1_LABEL_COUNT; ++i) {
+        lv_obj_set_style_transform_pivot_x(speed->labels[i], LV_PCT(50), 0);
+        lv_obj_set_style_transform_pivot_y(speed->labels[i], LV_PCT(50), 0);
+    }
 
     return true;
 }
@@ -142,26 +146,18 @@ void speed_forester1_apply(speed_forester1_t *speed, uint32_t speed_kph,
     /* 刻度高亮：单位变化时即使高亮序号不变也必须重刷文本与单位 */
     target = hit_index(speed_kph, mile);
 
-    if(speed->shown_valid && target == speed->highlight &&
-       mile == speed->shown_mile) {
-        return;
+    if(mile != speed->shown_mile) {
+        for(size_t i = 0; i < SPEED_F1_LABEL_COUNT; ++i) {
+            lv_label_set_text(speed->labels[i], mile ? s_labels_mile[i] : s_labels[i].text);
+        }
+        lv_label_set_text(speed->unit, mile ? "mph" : "km/h");
+        speed->shown_mile = mile;
     }
-
-    speed->highlight = target;
-    speed->shown_mile = mile;
-    speed->shown_valid = true;
-
-    for(size_t i = 0; i < SPEED_F1_LABEL_COUNT; i++) {
-        const char *text = mile ? s_labels_mile[i] : s_labels[i].text;
-
-        lv_label_set_text(speed->labels[i], text);
-        /* QML scales the 24px glyph around its centre. Keep the hit intervals
-         * and all angle calculations unchanged. */
-        lv_obj_set_style_transform_pivot_x(speed->labels[i], LV_PCT(50), 0);
-        lv_obj_set_style_transform_pivot_y(speed->labels[i], LV_PCT(50), 0);
-        lv_obj_set_style_transform_scale(speed->labels[i],
-                                         (int32_t)i == target ? 307 : 256, 0);
+    if(speed->highlight != target) {
+        if(speed->highlight >= 0)
+            lv_obj_set_style_transform_scale(speed->labels[speed->highlight], 256, 0);
+        if(target >= 0)
+            lv_obj_set_style_transform_scale(speed->labels[target], 307, 0);
+        speed->highlight = target;
     }
-
-    lv_label_set_text(speed->unit, mile ? "mph" : "km/h");
 }

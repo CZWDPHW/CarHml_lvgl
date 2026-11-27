@@ -12,6 +12,7 @@
 
 #include <stdio.h>
 #include <stdbool.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -26,6 +27,8 @@
 #include <unistd.h>
 
 #include "carmw/car_port_posix.h"
+#include "carmw/car_port_memory.h"
+#include "carmw/car_protocol.h"
 #include "carmw/car_settings.h"
 #include "carmw/car_settings_saver.h"
 #include "ui/car_ui_key.h"
@@ -66,7 +69,7 @@ static unsigned settings_cleanup_status(void)
 #define REPORT_EVERY 3 /* PC 假 MCU 每 3 个刷新周期（60ms）上报一帧车况 */
 
 #if defined(CARMW_PLATFORM_BOARD)
-#define SERIAL_DEVICE "/dev/ttyS2"
+#define SERIAL_DEVICE "/dev/ttyS1"
 #define SERIAL_BAUD 115200
 #define PERF_REPORT_MS 2000U
 
@@ -98,19 +101,23 @@ static int ui_should_quit(void)
 }
 
 #else
-static car_port_memory_t s_mem;
-static unsigned s_tick;
-/* --settings：设置页验证开关，见 settings_demo_parse_args */
-static bool s_settings_demo;
-/* 演示轮播当前点亮的故障码下标，换码时先把上一盏关掉 */
-static unsigned s_lamp_idx;
-static unsigned s_lamp_has_prev;
-
 static int ui_should_quit(void)
 {
     return 0; /* 关闭 SDL 窗口时由驱动直接退出进程 */
 }
 #endif
+
+/* 假 MCU 演示：PC 常开，BOARD 由 --demo 或 CARMW_DEMO=1 开启 */
+static car_port_memory_t s_mem;
+static unsigned s_tick;
+#if defined(CARMW_PLATFORM_BOARD)
+static bool s_demo_mode;
+#endif
+/* --settings：设置页验证开关，见 settings_demo_parse_args */
+static bool s_settings_demo;
+/* 演示轮播当前点亮的故障码下标，换码时先把上一盏关掉 */
+static unsigned s_lamp_idx;
+static unsigned s_lamp_has_prev;
 
 static car_port_t s_port;
 static car_link_t s_link;
@@ -149,12 +156,6 @@ static void settings_send_cmd(const car_cmd_t *cmd)
 }
 
 #if defined(CARMW_PLATFORM_BOARD)
-/* 注入给设置页：还有改动未落盘时显示提示 */
-static bool settings_pending(void)
-{
-    return car_settings_saver_pending(&s_settings_saver);
-}
-
 static bool upgrade_save_settings(void *user)
 {
     (void)user;
@@ -214,10 +215,8 @@ static const char *settings_start_style(void)
 }
 
 /* ------------------------------------------------------------------ */
-/* 假 MCU（仅 PC 演示用）                                              */
+/* 假 MCU（PC 常开；BOARD 演示模式复用同一套帧）                        */
 /* ------------------------------------------------------------------ */
-
-#if !defined(CARMW_PLATFORM_BOARD)
 
 static void push_frame(uint8_t cmd_id, uint8_t op,
                        const uint8_t *payload, uint16_t len)
@@ -359,7 +358,8 @@ static void fake_mcu_tick(void)
                 49U, 52U, 50U, 51U,
                 8U, 204U, 232U, 233U, 234U,
                 235U, 220U, 13U, 14U, 6U, 4U,
-                59U, 129U, 173U,
+                59U, 129U, 173U, 204U,
+                35U, 212U, 70U, 209U, 153U, 186U, 198U,
                 /* 右表盘灯群 */
                 206U, 25U, 139U, 140U, 203U, 36U, 33U, 238U,
                 236U, 237U, 222U, 17U, 18U, 3U,
@@ -602,6 +602,7 @@ static void fake_mcu_tick(void)
     }
 }
 
+#if !defined(CARMW_PLATFORM_BOARD)
 /* ------------------------------------------------------------------ */
 /* PC 固定场景（仅 PC 演示用，板端不编译）                             */
 /*                                                                    */
@@ -613,12 +614,23 @@ static void fake_mcu_tick(void)
 static const uint8_t s_codes_top[] = {16, 12, 15, 229, 9, 11, 10};
 static const uint8_t s_codes_left[] = {
     5, 23, 46, 91, 24, 210, 216, 228, 107, 108, 207, 19, 20, 49, 52,
-    50, 51, 8, 204, 232, 233, 234, 235, 220, 13, 14, 6, 4, 59, 129, 173,
+    50, 51, 8, 204, 232, 233, 234, 235, 220, 13, 14, 6, 4, 59, 129, 173, 7,
+    35, 212, 70, 209, 153, 186, 198,
 };
 static const uint8_t s_codes_right[] = {
     206, 25, 139, 140, 241, 203, 36, 33, 238, 236, 237, 222, 17, 18, 3,
 };
 static const uint8_t s_codes_bottom[] = {2, 27, 219, 28, 26, 30, 94};
+
+/* 调试全亮：四组码合并 + 小车门 22，供 lamps_all 场景一次性下发 */
+static const uint8_t s_codes_all[] = {
+    16, 12, 15, 229, 9, 11, 10, 22,64,44,211,
+    5, 23, 46, 91, 24, 210, 216, 228, 107, 108, 207, 19, 20, 49, 52,
+    50, 51, 8, 204, 232, 233, 234, 235, 220, 13, 14, 6, 4, 59, 129, 173, 7,
+    35, 212, 70, 209, 153, 186, 198,
+    206, 25, 139, 140, 241, 203, 36, 33, 238, 236, 237, 222, 17, 18, 3,
+    2, 27, 219, 28, 26,
+};
 
 #define SCENARIO_NO_INJECT 0xFFU
 
@@ -688,6 +700,9 @@ static const scenario_t s_scenarios[] = {
     {"lamps_bottom", 60, 1500, 'D', false, 0, 0, 1, false, false, false, 0,
      SCENARIO_NO_INJECT, SCENARIO_NO_INJECT, s_codes_bottom,
      (uint8_t)(sizeof(s_codes_bottom) / sizeof(s_codes_bottom[0])), false},
+    {"lamps_all", 60, 1500, 'D', false, 0, 0, 1, false, false, false, 0,
+     SCENARIO_NO_INJECT, SCENARIO_NO_INJECT, s_codes_all,
+     (uint8_t)(sizeof(s_codes_all) / sizeof(s_codes_all[0])), false},
     {"fuel_low", 60, 1500, 'D', false, 0, 0, 1, false, false, true, 0,
      SCENARIO_NO_INJECT, SCENARIO_NO_INJECT, NULL, 0, false},
     {"tips_warning", 60, 1500, 'D', false, 0, 0, 1, false, false, false, 23U,
@@ -830,6 +845,22 @@ static void scenario_push_frames(const scenario_t *sc)
     payload[5] = 0x00U;
     payload[6] = 0x00U;
     push_frame(0x16, (uint8_t)CAR_OP_STATUS, payload, 7);
+
+    /* lamps_all：打开三项驾驶辅助设置，并注入驱动模式，让底部门控灯常亮 */
+    if(sc->lamp_codes == s_codes_all) {
+        static const uint8_t assist_idx[3] = {0x41U, 0x42U, 0x43U};
+        uint8_t i;
+
+        for(i = 0U; i < 3U; ++i) {
+            payload[0] = 0x86U;
+            payload[1] = assist_idx[i];
+            payload[2] = 0x00U;
+            push_frame(0x16, (uint8_t)CAR_OP_STATUS, payload, 3);
+        }
+
+        payload[0] = 6U;   /* 驱动模式 6：XMode 雪地前 */
+        push_frame(0x19, (uint8_t)CAR_OP_STATUS, payload, 1);
+    }
 
     /* 胎压：四轮 240/245/238/243，左前按 tire_state 取 2 触发覆盖层 */
     {
@@ -1133,9 +1164,17 @@ static void refresh_timer(lv_timer_t *timer)
     (void)timer;
 
 #if defined(CARMW_PLATFORM_BOARD)
-    upgrade_tick();
-    /* 真实方向盘按键（0x20）：取出队列并映射到界面，与 Qt 行为一致 */
-    (void)car_ui_key_pump(&s_link);
+    if(s_demo_mode) {
+        /* 板端演示：内存串口 + 假 MCU，与 PC 演示同一套帧 */
+        fake_mcu_tick();
+        car_link_pump(&s_link, 0);
+        car_port_memory_advance(&s_mem, REFRESH_MS);
+    }
+    else {
+        upgrade_tick();
+        /* 真实方向盘按键（0x20）：取出队列并映射到界面，与 Qt 行为一致 */
+        (void)car_ui_key_pump(&s_link);
+    }
 #else
     if(s_scenario != NULL) {
         /* 固定场景：只回固定输入，不轮播、不读真实时钟 */
@@ -1346,11 +1385,28 @@ int main(int argc, char **argv)
     lv_display_t *display;
 
 #if defined(CARMW_PLATFORM_BOARD)
-    (void)argc;
-    (void)argv;
+    const char *serial_device = getenv("CARMW_SERIAL");
+    const char *demo_env = getenv("CARMW_DEMO");
+    int argi;
+
+    for(argi = 1; argi < argc; ++argi) {
+        if(strcmp(argv[argi], "--demo") == 0) {
+            s_demo_mode = true;
+        }
+    }
+    if(demo_env != NULL && demo_env[0] != '\0' && strcmp(demo_env, "0") != 0) {
+        s_demo_mode = true;
+    }
     signal(SIGINT, on_quit_signal);
     signal(SIGTERM, on_quit_signal);
-    car_port_posix_attach(&s_port, &s_posix, SERIAL_DEVICE, SERIAL_BAUD);
+    if(s_demo_mode) {
+        car_port_memory_attach(&s_port, &s_mem);
+    }
+    else {
+        car_port_posix_attach(&s_port, &s_posix,
+                              (serial_device != NULL && serial_device[0] != '\0') ? serial_device : SERIAL_DEVICE,
+                              SERIAL_BAUD);
+    }
 #else
     car_port_memory_attach(&s_port, &s_mem);
 
@@ -1377,7 +1433,7 @@ int main(int argc, char **argv)
 
 #if defined(CARMW_PLATFORM_BOARD)
     /* 后台收帧线程：所有串口读写都在该线程，UI 线程只取快照 */
-    if(!car_link_start(&s_link)) {
+    if(!s_demo_mode && !car_link_start(&s_link)) {
         fprintf(stderr, "car_link_start failed\n");
         car_link_deinit(&s_link);
         return 1;
@@ -1395,11 +1451,11 @@ int main(int argc, char **argv)
         car_link_deinit(&s_link);
         return 1;
     }
-    ui_display_require_opaque_xrgb(display);// 要求显示设备为透明 XRGB 格式
     lv_display_add_event_cb(display, perf_display_event, LV_EVENT_RENDER_START, NULL);
     lv_display_add_event_cb(display, perf_display_event, LV_EVENT_RENDER_READY, NULL);
     lv_display_add_event_cb(display, perf_display_event, LV_EVENT_FLUSH_START, NULL);
     lv_display_add_event_cb(display, perf_display_event, LV_EVENT_FLUSH_FINISH, NULL);
+    ui_display_require_opaque_xrgb(display);
 #else
     display = lv_sdl_window_create(WINDOW_WIDTH, WINDOW_HEIGHT);
 
@@ -1434,6 +1490,10 @@ int main(int argc, char **argv)
     }
 #else
     car_settings_reset(&s_settings);// 重置本地设置
+    /* lamps_all 调试场景：打开 4H 门控，让码 36/33 也常亮 */
+    if(s_scenario != NULL && s_scenario->lamp_codes == s_codes_all) {
+        (void)car_settings_set_show_4h(&s_settings, true);
+    }
 #endif
     car_settings_set_notify(&s_settings, settings_changed, NULL);// 设置本地设置变更通知回调
 
@@ -1444,7 +1504,6 @@ int main(int argc, char **argv)
     ui_app_settings_set_settings(&s_settings);// 设置 UI 应用本地设置
     ui_app_settings_set_cmd_cb(settings_send_cmd);// 设置 UI 应用命令回调
 #if defined(CARMW_PLATFORM_BOARD)
-    ui_app_settings_set_pending_cb(settings_pending);// 设置 UI 应用待办回调
     ui_settings_page_set_cleanup_cb(settings_cleanup_start, settings_cleanup_status);
 #endif
 
@@ -1473,18 +1532,25 @@ int main(int argc, char **argv)
     s_refresh_timer = lv_timer_create(refresh_timer, REFRESH_MS, NULL);// 创建刷新定时器
 
 #if defined(CARMW_PLATFORM_BOARD)
-    const car_upgrade_config_t upgrade_config={
-        .usb_root="/mnt/usb", .app_home="/opt/car", .system_root="/",
-        .serial=SERIAL_DEVICE, .baud=SERIAL_BAUD,
-        .save_settings=upgrade_save_settings
-    };
-    s_upgrade=car_upgrade_create(&upgrade_config,&s_link);
-    if(!s_upgrade) fprintf(stderr,"upgrade: could not start USB upgrade monitor\n");
+    if(!s_demo_mode) {
+        const car_upgrade_config_t upgrade_config={
+            .usb_root="/mnt/usb", .app_home="/opt/car", .system_root="/",
+            .serial=SERIAL_DEVICE, .baud=SERIAL_BAUD,
+            .save_settings=upgrade_save_settings
+        };
+        s_upgrade=car_upgrade_create(&upgrade_config,&s_link);
+        if(!s_upgrade) fprintf(stderr,"upgrade: could not start USB upgrade monitor\n");
+    }
 #endif
 
 #if defined(CARMW_PLATFORM_BOARD)
-    printf("carmw UI demo: fbdev /dev/fb0 + %s@%d, Ctrl+C 退出\n",
-           SERIAL_DEVICE, SERIAL_BAUD);
+    if(s_demo_mode) {
+        printf("carmw UI demo: fbdev /dev/fb0 + 假 MCU（演示模式，无串口）, Ctrl+C 退出\n");
+    }
+    else {
+        printf("carmw UI demo: fbdev /dev/fb0 + %s@%d, Ctrl+C 退出\n",
+               SERIAL_DEVICE, SERIAL_BAUD);
+    }
 #else
     printf("carmw UI demo: %dx%d, 关闭窗口退出\n", WINDOW_WIDTH, WINDOW_HEIGHT);
 #endif

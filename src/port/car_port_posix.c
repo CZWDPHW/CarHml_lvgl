@@ -213,7 +213,7 @@ static uint64_t posix_now(void *ctx)
     (void)ctx;
     return car_now_ms();
 }
-
+// 将POSIX 串口端口信息绑定到会话
 bool car_port_posix_attach(car_port_t *port,
                            car_port_posix_t *storage,
                            const char *device,

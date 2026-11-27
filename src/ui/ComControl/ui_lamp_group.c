@@ -153,8 +153,14 @@ bool ui_lamp_group_create(ui_lamp_group_t *group, lv_obj_t *parent,
             }
         }
 
-        ui_lamp_create_sized(&rt->lamp, parent, &rt->dsc[0],
-                             cfg->x, cfg->y, cfg->w, cfg->h);
+        /* w/h 为 0 时按图标原始尺寸创建，避免无谓缩放 */
+        if(cfg->w > 0 && cfg->h > 0) {
+            ui_lamp_create_sized(&rt->lamp, parent, &rt->dsc[0],
+                                 cfg->x, cfg->y, cfg->w, cfg->h);
+        }
+        else {
+            ui_lamp_create(&rt->lamp, parent, &rt->dsc[0], cfg->x, cfg->y);
+        }
     }
 
     return true;

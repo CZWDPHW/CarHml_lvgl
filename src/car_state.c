@@ -45,6 +45,8 @@ void car_state_init(car_state_t *state)
     state->vehicle_setting.wiper_mist_mode = true;
     state->vehicle_setting.auto_door_lock = 0U;
     state->vehicle_setting.rain_sensor = false;
+    state->vehicle_setting.power_saving_mode = false;
+    state->vehicle_setting.seat_memory_function = false;
     state->vehicle_setting.headlight_sensitivity = 0U;
     state->vehicle_setting.headlight_off_delay = 0U;
     state->vehicle_setting.valid = false;

@@ -56,6 +56,9 @@ const ui_style_desc_t *ui_app_current_style(void);
 /* 当前样式页面的根对象，未装载样式时返回 NULL（供页面级测试/截图遍历） */
 lv_obj_t *ui_app_current_root(void);
 
+/* Latest effective MCU state, borrowed until the next UI update. */
+const car_state_t *ui_app_current_state(void);
+
 /* 分发车状态快照：缓存后转发给当前样式组件 */
 void ui_app_apply(const car_state_view_t *view);
 
@@ -63,7 +66,7 @@ void ui_app_apply(const car_state_view_t *view);
 void ui_app_handle_key(const ui_key_event_t *evt);
 
 /*
- * 设置菜单（Qt settingStackView 覆盖层）。对象随 ui_app 创建/销毁，
+ * 设置菜单（Qt settingStackView 覆盖层）。首次打开时创建，随 ui_app 销毁，
  * 层级状态跨样式切换保留在这里。
  *   打开：Qt 23 在车速 < 5 时设置 settingsPageOpen；
  *   关闭：Qt reSettings（13 在根页 / 8 秒无按键 / 车速超门限后按键）。
@@ -80,9 +83,6 @@ bool ui_app_settings_speed_ok(void);
 /* 是否已收到过含有效数据的车身帧（无帧时速度门控不可用） */
 bool ui_app_has_data(void);
 
-/* 设置是否有改动尚未落盘（由 main 注入，用于显示“待保存”提示） */
-typedef bool (*ui_app_pending_cb_t)(void);
-void ui_app_settings_set_pending_cb(ui_app_pending_cb_t cb);
 void ui_app_settings_open(void);
 void ui_app_settings_close(void);
 /* 设置值变化后刷新显示（notify 回调里调用） */
