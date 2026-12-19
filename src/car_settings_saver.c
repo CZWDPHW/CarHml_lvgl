@@ -52,7 +52,8 @@ static void *saver_thread(void *arg)
         (void)pthread_mutex_unlock(&saver->lock);
 
         if(target == 0U) {
-            break; /* 只剩 stop 请求且无待保存内容 */
+            if(stop) break;
+            continue; /* A duplicate request can become clean during the preceding write. */
         }
 
         ok = car_settings_save(&snapshot, target, saver->settings);
@@ -99,6 +100,7 @@ static void request_current(car_settings_saver_t *saver)
     (void)pthread_mutex_lock(&saver->lock);
     if(version > saver->requested_version) {
         saver->requested_version = version;
+        if(saver->failed_version == version) saver->failed_version = 0U;
     }
     (void)pthread_cond_broadcast(&saver->cond);
     (void)pthread_mutex_unlock(&saver->lock);
@@ -114,14 +116,9 @@ static bool wait_done(car_settings_saver_t *saver, uint32_t timeout_ms)
 
     (void)pthread_mutex_lock(&saver->lock);
     for(;;) {
-        /* 没有任何待保存版本，且最近一次失败不是当前版本，即视为完成 */
-        if(saver->requested_version == 0U) {
-            uint64_t version = saver->settings->version;
-
-            if(saver->failed_version == version && saver->done_version < version) {
-                saved = false;
-                break;
-            }
+        /* The worker clears requested_version before IO. Wait for the actual result. */
+        uint64_t version = saver->settings->version;
+        if(saver->done_version >= version || saver->failed_version == version) {
             saved = saver->done_version >= version;
             break;
         }

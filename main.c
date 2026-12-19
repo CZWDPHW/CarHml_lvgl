@@ -20,7 +20,13 @@
 
 #include "carmw/car_link.h"
 #include "carmw/car_color.h"
+#include "carmw/car_state.h"
 #include "ui/ui_app.h"
+#include "ui/ui_boot.h"
+#include "ui/ui_common.h"
+#include "ui/car_ui_key.h"
+#include "demo_controls.h"
+#include "ui/overlays/ov_tips.h"
 
 #if defined(CARMW_PLATFORM_BOARD)
 #include <signal.h>
@@ -31,13 +37,14 @@
 #include "carmw/car_protocol.h"
 #include "carmw/car_settings.h"
 #include "carmw/car_settings_saver.h"
-#include "ui/car_ui_key.h"
+#include "carmw/car_boot_logo.h"
 #else
 #include "carmw/car_command.h"
 #include "carmw/car_port_memory.h"
 #include "carmw/car_protocol.h"
 #include "ui/ui_snapshot.h"
 #include <SDL2/SDL.h>
+#include <unistd.h>
 #include <signal.h>
 #endif
 
@@ -66,7 +73,6 @@ static unsigned settings_cleanup_status(void)
 #else
 #define REFRESH_MS 20
 #endif
-#define REPORT_EVERY 3 /* PC 假 MCU 每 3 个刷新周期（60ms）上报一帧车况 */
 
 #if defined(CARMW_PLATFORM_BOARD)
 #define SERIAL_DEVICE "/dev/ttyS1"
@@ -109,24 +115,21 @@ static int ui_should_quit(void)
 
 /* 假 MCU 演示：PC 常开，BOARD 由 --demo 或 CARMW_DEMO=1 开启 */
 static car_port_memory_t s_mem;
-static unsigned s_tick;
 #if defined(CARMW_PLATFORM_BOARD)
 static bool s_demo_mode;
-#endif
+#else
 /* --settings：设置页验证开关，见 settings_demo_parse_args */
 static bool s_settings_demo;
-/* 演示轮播当前点亮的故障码下标，换码时先把上一盏关掉 */
-static unsigned s_lamp_idx;
-static unsigned s_lamp_has_prev;
-
+#endif
 static car_port_t s_port;
-static car_link_t s_link;
+static car_link_t s_link;//全局基础串口
 static lv_timer_t *s_refresh_timer;
 
 #if defined(CARMW_PLATFORM_BOARD)
 /* 本地持久设置：运行期只在内存，ACC 关闭统一落盘 */
 static car_settings_t s_settings;
 static car_settings_saver_t s_settings_saver;
+static car_boot_logo_t s_logo;
 static car_upgrade_t *s_upgrade;
 static car_upgrade_status_t s_upgrade_status;
 static bool s_upgrade_reboot_started;
@@ -134,15 +137,75 @@ static bool s_upgrade_reboot_blocked;
 static bool s_upgrade_reboot;
 static uint32_t s_upgrade_reboot_tick;
 #else
-/* PC 演示：设置只在内存里，进程退出即丢（文件读写只在板端验证） */
+/* Simulator preferences share the board settings format. */
 static car_settings_t s_settings;
+static car_settings_t s_dashboard_preferences;
+static bool s_color_save_pending;
+static uint32_t s_color_edit_tick;
+
+static void flush_dashboard_preferences(void)
+{
+    if(!s_dashboard_preferences.loaded) return;
+    car_settings_t snapshot;
+    uint64_t version = car_settings_snapshot(&s_dashboard_preferences, &snapshot);
+    if(version && !car_settings_save(&snapshot, version, &s_dashboard_preferences))
+        fprintf(stderr, "Could not save dashboard preferences to %s\n", s_dashboard_preferences.path);
+    s_color_save_pending = false;
+}
+
+static void load_dashboard_preferences(void)
+{
+    car_settings_reset(&s_settings);
+    char *directory = SDL_GetPrefPath(NULL, "car_dashboard_lvgl");
+    if(!directory) return;
+    char path[sizeof(s_dashboard_preferences.path)];
+    int length = snprintf(path, sizeof(path), "%sdashboard.cfg", directory);
+    SDL_free(directory);
+    if(length < 0 || (size_t)length >= sizeof(path)) return;
+    if(!car_settings_load(&s_dashboard_preferences, path)) {
+        s_dashboard_preferences.loaded = false;
+        return;
+    }
+
+    /* Multiple PC demos may be open. Each writer stages its own atomic rename. */
+    length = snprintf(s_dashboard_preferences.tmp_path, sizeof(s_dashboard_preferences.tmp_path),
+                      "%s.%lu", path, (unsigned long)getpid());
+    if(length < 0 || (size_t)length >= sizeof(s_dashboard_preferences.tmp_path)) {
+        s_dashboard_preferences.loaded = false;
+        return;
+    }
+    (void)car_settings_set_dial_style(&s_settings, s_dashboard_preferences.values.dial_style);
+    s_settings.values.digital_speed_on = s_dashboard_preferences.values.digital_speed_on;
+    s_settings.values.car_color_rgb = s_dashboard_preferences.values.car_color_rgb;
+    atexit(flush_dashboard_preferences);
+}
+
+static void save_dashboard_preferences(uint32_t mask)
+{
+    if(!s_dashboard_preferences.loaded) return;
+    if(mask & CAR_SETTINGS_CHANGED_APPEARANCE) {
+        if(car_settings_set_appearance(&s_dashboard_preferences, s_settings.values.car_color_rgb,
+                                       s_dashboard_preferences.values.right_hand_drive)) {
+            s_color_save_pending = true;
+            s_color_edit_tick = lv_tick_get();
+        }
+    }
+    if(!(mask & (CAR_SETTINGS_CHANGED_DIAL_STYLE | CAR_SETTINGS_CHANGED_DIGITAL_SPEED))) return;
+    (void)car_settings_set_dial_style(&s_dashboard_preferences, s_settings.values.dial_style);
+    (void)car_settings_set_digital_speed_on(&s_dashboard_preferences, s_settings.values.digital_speed_on != 0U);
+    flush_dashboard_preferences();
+}
 #endif
 
 /* 设置变更 -> 刷新设置页显示（设置者线程内同步回调） */
 static void settings_changed(void *user, uint32_t mask)
 {
     (void)user;
+#if defined(CARMW_PLATFORM_BOARD)
     (void)mask;
+#else
+    save_dashboard_preferences(mask);
+#endif
     ui_app_settings_refresh();
 }
 
@@ -156,6 +219,36 @@ static void settings_send_cmd(const car_cmd_t *cmd)
 }
 
 #if defined(CARMW_PLATFORM_BOARD)
+static bool settings_logo_start(bool on)
+{
+    if(s_demo_mode || s_logo.pending || !car_upgrade_hold_for_logo(s_upgrade)) return false;
+    if(!car_boot_logo_start(&s_logo, &s_settings_saver, "/opt/car", on)) {
+        car_upgrade_release_logo(s_upgrade);
+        return false;
+    }
+    return true;
+}
+
+static void logo_tick(void)
+{
+    if(!s_logo.pending || s_logo.pid <= 0) return;
+    car_boot_logo_result_t result=car_boot_logo_poll(&s_logo);
+    if(result == CAR_BOOT_LOGO_FAILED) {
+        car_upgrade_release_logo(s_upgrade);
+        ui_app_boot_logo_error();
+    } else if(result == CAR_BOOT_LOGO_WRITTEN || result == CAR_BOOT_LOGO_CURRENT) {
+        /* The settings dialog already confirmed the restart. */
+        s_upgrade_reboot=true;
+        s_quit=1;
+    }
+}
+
+static bool upgrade_logo_enabled(void *user)
+{
+    (void)user;
+    return s_settings.values.boot_logo_on != 0;
+}
+
 static bool upgrade_save_settings(void *user)
 {
     (void)user;
@@ -203,7 +296,7 @@ static const char *settings_start_style(void)
     const ui_style_desc_t *def = ui_style_default();
 
     if(def == NULL) {
-        return "forester1";
+        return NULL;
     }
 
     if(desc == NULL || !desc->available ||
@@ -259,345 +352,6 @@ static void fake_mcu_service(void)
         }
         else {
             offset++; /* 单字节 ACK/NACK */
-        }
-    }
-}
-
-static void fake_mcu_tick(void)
-{
-    unsigned tick;
-
-    fake_mcu_service();
-
-    /* 每 3 个刷新周期（约 100ms）上报一帧车况 */
-    s_tick++;
-    if(s_tick % REPORT_EVERY != 0U) {
-        return;
-    }
-    tick = s_tick / REPORT_EVERY;
-
-    {
-        uint16_t speed = s_settings_demo ? 0U
-                                         : (uint16_t)(40U + (tick * 3U) % 120U);
-        uint16_t rpm = (uint16_t)(900U + (tick * 137U) % 5000U);
-        uint8_t speed_rpm[4];
-        uint8_t fuel[6];
-        uint8_t gear[5];
-        uint8_t doors[1]; /* 车门按相位轮换，便于验证覆盖层 */
-        uint8_t coolant[3] = {60, 88, 1};
-        unsigned door_phase = (tick / 50U) % 4U;
-
-        /* 0 关闭 / 1 右前 / 2 关闭 / 3 左前 + 后备箱 */
-        if(door_phase == 1U) {
-            doors[0] = 0x02U;
-        }
-        else if(door_phase == 3U) {
-            doors[0] = 0x11U;
-        }
-        else {
-            doors[0] = 0x00U;
-        }
-
-        speed_rpm[0] = (uint8_t)(speed >> 8);
-        speed_rpm[1] = (uint8_t)(speed & 0xFFU);
-        speed_rpm[2] = (uint8_t)(rpm >> 8);
-        speed_rpm[3] = (uint8_t)(rpm & 0xFFU);
-        push_frame(0x04, (uint8_t)CAR_OP_STATUS, speed_rpm, 4);
-
-        fuel[0] = (uint8_t)((520U - (tick % 40U) * 6U) >> 8);
-        fuel[1] = (uint8_t)((520U - (tick % 40U) * 6U) & 0xFFU);
-        fuel[2] = (uint8_t)(78U - (tick % 40U));
-        fuel[3] = (uint8_t)(((tick / 50U) % 4U == 2U) ? 0x02U : 0x01U);
-        fuel[4] = 65;
-        fuel[5] = 0;
-        push_frame(0x06, (uint8_t)CAR_OP_STATUS, fuel, 6);
-
-        gear[0] = 0x03;
-        gear[1] = (uint8_t)'D';
-        gear[2] = (uint8_t)('1' + (tick / 5U) % 4U);
-        gear[3] = 0;
-        gear[4] = 0;
-        push_frame(0x33, (uint8_t)CAR_OP_STATUS, gear, 5);
-
-        /* 单位 0x39：约每 10s 在公制/英里制之间切换，验证刻度、指针、续航与里程 */
-        {
-            uint8_t unit[3];
-
-            unit[0] = (uint8_t)(((tick / 100U) % 2U != 0U) ? 0x01U : 0x00U);
-            unit[1] = 0x00U;
-            unit[2] = 0x00U;
-            push_frame(0x39, (uint8_t)CAR_OP_STATUS, unit, 3);
-        }
-
-        /* 设置页演示：上报 0x05 系统设置，time_source=2（仪表） */
-        if(s_settings_demo) {
-            uint8_t sys_setting[5] = {0U, 0U, 0U, 0U, 2U};
-
-            push_frame(0x05, (uint8_t)CAR_OP_STATUS, sys_setting, 5U);
-        }
-
-        push_frame(0x0B, (uint8_t)CAR_OP_STATUS, doors, 1);
-        push_frame(0x15, (uint8_t)CAR_OP_STATUS, coolant, 3);
-
-        {
-            /* 转向灯：约 2s 左、2s 右交替，方便本地看闪烁 */
-            uint8_t turn[1];
-
-            turn[0] = ((tick / 20U) % 2U == 0U) ? 0x01U : 0x02U;
-            push_frame(0x35, (uint8_t)CAR_OP_STATUS, turn, 1);
-        }
-        {
-            /* 警示灯/巡航/小车门：约 0.5s 换一个码，按 Qt iconBindMap 顺序验证 */
-            static const uint8_t warn_codes[] = {
-                16U, 12U, 15U, 229U, 9U, 11U, 10U,  /* 顶部 6 盏灯 + 近光故障图 */
-                22U,                                 /* 小车门 */
-                31U, 99U, 239U, 240U, 241U,          /* 巡航 5 种图标 */
-                /* 左表盘灯群：主图标 + 备选图标 */
-                5U, 23U, 46U, 24U, 210U, 216U, 228U,
-                107U, 108U, 207U, 19U, 20U,
-                49U, 52U, 50U, 51U,
-                8U, 204U, 232U, 233U, 234U,
-                235U, 220U, 13U, 14U, 6U, 4U,
-                59U, 129U, 173U, 204U,
-                35U, 212U, 70U, 209U, 153U, 186U, 198U,
-                /* 右表盘灯群 */
-                206U, 25U, 139U, 140U, 203U, 36U, 33U, 238U,
-                236U, 237U, 222U, 17U, 18U, 3U,
-                /* 底部灯排 */
-                2U, 26U, 27U, 219U, 28U, 30U, 94U
-            };
-            uint8_t warn[2];
-            unsigned idx = (tick / 5U) % (unsigned)(sizeof(warn_codes) /
-                                                    sizeof(warn_codes[0]));
-
-            /*
-             * 单灯轮播：灯态按码持久保存，只发 ON 会让旧灯一直亮。
-             * 换码时先发上一盏 OFF，再发当前盏 ON；多灯并亮见固定场景。
-             */
-            if(s_lamp_has_prev && idx != s_lamp_idx) {
-                warn[0] = 0U;
-                warn[1] = warn_codes[s_lamp_idx];
-                push_frame(0x02, (uint8_t)CAR_OP_STATUS, warn, 2);
-            }
-
-            if(!s_lamp_has_prev || idx != s_lamp_idx) {
-                /* 241 用快闪，验证巡航图标的 300ms 闪烁 */
-                warn[0] = (idx == 12U) ? 2U : 1U;
-                warn[1] = warn_codes[idx];
-                push_frame(0x02, (uint8_t)CAR_OP_STATUS, warn, 2);
-
-                s_lamp_idx = idx;
-                s_lamp_has_prev = 1U;
-            }
-        }
-        {
-            /* 时钟：跟随本机时间，bit7 置位表示 24 小时制 */
-            time_t now = time(NULL);
-            struct tm tm_now;
-            uint8_t clock[6];
-            uint8_t other[6];
-
-            (void)localtime_r(&now, &tm_now);
-
-            clock[0] = (uint8_t)(tm_now.tm_year % 100);
-            clock[1] = (uint8_t)(tm_now.tm_mon + 1);
-            clock[2] = (uint8_t)tm_now.tm_mday;
-            clock[3] = (uint8_t)(tm_now.tm_hour | 0x80);
-            clock[4] = (uint8_t)tm_now.tm_min;
-            clock[5] = (uint8_t)tm_now.tm_sec;
-            push_frame(0x32, (uint8_t)CAR_OP_STATUS, clock, 6);
-
-            /* 其他信息：车外温度 raw 0xA8 → (0xA8-0x7C)×0.5 = 22.0 ℃ */
-            other[0] = 60;
-            other[1] = 124;
-            other[2] = 40;
-            other[3] = 0xA8;
-            other[4] = 70;
-            other[5] = (uint8_t)(0x30 + 90);
-            push_frame(0x38, (uint8_t)CAR_OP_STATUS, other, 6);
-        }
-        {
-            /* 定速巡航：设定速度每 2s 在 60~99 之间变化；
-             * controlLed 每 20s 亮 5s（与车道演示同窗口），acc_state 带前车/跟车距离 */
-            uint8_t cruise[5];
-            unsigned cruise_on = (tick / 50U) % 4U;
-
-            cruise[0] = 0U;                              /* text_id */
-            cruise[1] = (cruise_on == 0U) ? 0x01U : 0x00U;   /* controlLed */
-            cruise[2] = (uint8_t)(60U + (tick / 20U) % 40U);
-            cruise[3] = (uint8_t)(0x48U |                    /* showacc + showfront */
-                                  ((cruise_on == 0U) ? ((tick / 10U) % 4U) : 0U));
-            cruise[4] = 0U;                              /* limit_speed_kph */
-            push_frame(0x13, (uint8_t)CAR_OP_STATUS, cruise, 5);
-        }
-        {
-            /* 车道偏离预警 0x16 sub_id 0x0E：演示窗口内车身 1/2/3 每秒轮换，
-             * 交替点亮盲区(showarea)与紧急制动(showcar) */
-            uint8_t hf[7];
-            unsigned nav_on = (tick / 50U) % 4U;
-
-            hf[0] = 0x0EU;
-            hf[1] = 0x00U;
-            hf[2] = (nav_on == 0U) ? 0x01U : 0x00U;      /* laneCenter */
-            hf[3] = 0x00U;                                /* 车道线状态 */
-            hf[4] = (uint8_t)((nav_on == 0U)
-                              ? (uint8_t)(1U + (tick / 10U) % 3U)
-                              : 0x00U);                   /* car.position */
-            hf[5] = (uint8_t)((nav_on == 0U && (tick / 30U) % 2U != 0U) ? 2U : 0U);
-            hf[6] = (uint8_t)((nav_on == 0U && (tick / 30U) % 2U != 0U) ? 1U : 0U);
-            push_frame(0x16, (uint8_t)CAR_OP_STATUS, hf, 7);
-        }
-        {
-            /* 通用提示弹窗 0x03：id 23/35/4 每 5s 轮换，显示 3s，验证提示层 */
-            static const uint16_t popup_ids[] = {23U, 35U, 4U};
-            uint8_t popup[4];
-            unsigned idx = (tick / 50U) % 3U;
-
-            popup[0] = (uint8_t)((popup_ids[idx] >> 8) & 0xFFU);
-            popup[1] = (uint8_t)(popup_ids[idx] & 0xFFU);
-            popup[2] = (uint8_t)popup_ids[idx];   /* icon */
-            popup[3] = 3U;                        /* duration_s */
-            push_frame(0x03, (uint8_t)CAR_OP_STATUS, popup, 4);
-        }
-        {
-            /* 复位后统计：平均油耗 8.5、平均车速 62、行驶 3h12m、里程 1560km */
-            uint8_t trip_stats[10];
-
-            trip_stats[0] = 0U;
-            trip_stats[1] = 85U;
-            trip_stats[2] = 0U;
-            trip_stats[3] = 62U;
-            trip_stats[4] = 0U;                          /* drive_minutes 高字节 */
-            trip_stats[5] = 0U;                          /* drive_minutes 中字节 */
-            trip_stats[6] = 192U;                        /* 192min = 3h12m */
-            trip_stats[7] = 0U;                          /* distance_km 高字节 */
-            trip_stats[8] = (uint8_t)((1560U >> 8) & 0xFFU);
-            trip_stats[9] = (uint8_t)(1560U & 0xFFU);
-            push_frame(0x0C, (uint8_t)CAR_OP_STATUS, trip_stats, 10);
-        }
-                {
-            /* 胎压：FL 240 / FR 245 / RL 238 / RR 243 kPa；
-             * 每 5s 轮换一次，第 2 相位把左前设为偏低（state=2）验证覆盖层 */
-            uint8_t tire[10];
-            static const uint16_t s_kpa[4] = {240U, 245U, 238U, 243U};
-            unsigned tire_phase = (tick / 50U) % 4U;
-            uint8_t i;
-
-            for(i = 0U; i < 4U; ++i) {
-                uint8_t state = (i == 0U && tire_phase == 2U) ? 2U : 1U;
-
-                tire[i * 2U] = (uint8_t)(((s_kpa[i] >> 8) & 0x0FU) |
-                                         (uint8_t)(state << 4));
-                tire[i * 2U + 1U] = (uint8_t)(s_kpa[i] & 0xFFU);
-            }
-            tire[8] = 0x00U;   /* 备胎 0 */
-            tire[9] = 0x00U;
-            push_frame(0x0A, (uint8_t)CAR_OP_STATUS, tire, 10);
-        }
-        {
-            /* 泊车雷达 0x22：前 4 路轮流绿/黄/红，display_on 约 4s 开 4s 关 */
-            uint8_t radar[11];
-            unsigned radar_on = (tick / 40U) % 2U;
-            unsigned radar_color = (tick / 5U) % 3U;
-            uint8_t i;
-
-            for(i = 0U; i < 5U; ++i) {
-                radar[i] = 0x3FU;          /* 前 5 路默认无目标 */
-                radar[i + 5U] = 0x3FU;     /* 后 5 路默认无目标 */
-            }
-
-            if(radar_on == 0U) {
-                for(i = 0U; i < 4U; ++i) {
-                    uint8_t color = (uint8_t)((radar_color + i) % 3U);
-
-                    radar[i] = (uint8_t)((color << 6) | (uint8_t)(20U + i * 3U));
-                }
-            }
-
-            radar[10] = (radar_on == 0U) ? 0x01U : 0x00U;
-            push_frame(0x22, (uint8_t)CAR_OP_STATUS, radar, 11);
-        }
-                {
-            /* 转向角 64° 向右，底盘升降 + 四轮驱动指示全亮 */
-            uint8_t traj[2];
-
-            traj[0] = (uint8_t)(0x80U | 64U);
-            traj[1] = 0x1FU;
-            push_frame(0x26, (uint8_t)CAR_CH_TRAJECTORY, traj, 2);
-        }
-                {
-            /* 短期记忆：平均油耗 8.5、平均车速 62、时长 192 分钟、里程 12km */
-            uint8_t trip[8];
-
-            trip[0] = 0x00U; trip[1] = 85U;    /* avg_fuel_x10 */
-            trip[2] = 0x00U; trip[3] = 62U;    /* avg_speed_kph */
-            trip[4] = 0x00U; trip[5] = 192U;   /* drive_minutes */
-            trip[6] = 0x00U; trip[7] = 12U;    /* distance_km */
-            push_frame(0x0E, (uint8_t)CAR_CH_TRIP, trip, 8);
-        }
-        {
-            /* 瞬时油耗 0x11：L/100km → L/h → 0x7FFF 三种状态轮流，每种约 3s */
-            uint16_t value_x10 = (uint16_t)(50U + (tick * 3U) % 80U);   /* 5.0~12.9 */
-            unsigned mode = (tick / 30U) % 3U;
-            uint16_t raw;
-            uint8_t instant[2];
-
-            if(mode == 1U) {
-                raw = (uint16_t)(0x8000U | value_x10);   /* 按小时油耗 */
-            }
-            else if(mode == 2U) {
-                raw = 0x7FFFU;                           /* “---.-” */
-            }
-            else {
-                raw = value_x10;                         /* L/100km */
-            }
-
-            instant[0] = (uint8_t)(raw >> 8);
-            instant[1] = (uint8_t)(raw & 0xFFU);
-            push_frame(0x11, (uint8_t)CAR_OP_STATUS, instant, 2);
-        }
-                        {
-            /* ECO 0x0F：value 0~255 循环递增；每约 4s 切换 enabled，验证两种模式 */
-            uint8_t eco[2];
-            uint8_t value = (uint8_t)((tick * 17U) % 256U);
-            uint8_t enabled = (uint8_t)(((tick / 40U) % 2U) == 0U ? 0x10U : 0x00U);
-
-            eco[0] = enabled;    /* bit4 = ecoEnabled */
-            eco[1] = value;
-            push_frame(0x0F, (uint8_t)CAR_OP_STATUS, eco, 2);
-        }
-        {
-            /* 音乐卡演示：每约 5s 在 FM / 歌词 / 来电三种模式间轮换 */
-            switch((s_tick / 50U) % 3U) {
-            case 0U:
-                ui_app_demo_media(0U, "FM TP", "FM RADIO", "98.5");
-                break;
-            case 1U:
-                ui_app_demo_media(4U, "MEDIA", "Demo Song - Demo Artist",
-                                  "Now playing: demo lyric line one, line two and line three.");
-                break;
-            default:
-                ui_app_demo_media(2U, "INCOMING CALL", "Demo Contact",
-                                  "138 0000 0000");
-                break;
-            }
-        }
-                {
-            /* 互联卡演示：每约 5s 轮换 关闭 / 待连接 / 已连接 / 连接中 */
-            switch((s_tick / 50U) % 4U) {
-            case 0U:
-                ui_app_demo_connect(0U, "Android Auto", "DASH-BT");
-                break;
-            case 1U:
-                ui_app_demo_connect(1U, "CarPlay", "DASH-BT");
-                break;
-            case 2U:
-                ui_app_demo_connect(2U, "CarPlay", "DASH-BT");
-                break;
-            default:
-                ui_app_demo_connect(3U, "CarPlay", "DASH-BT");
-                break;
-            }
         }
     }
 }
@@ -675,7 +429,7 @@ static const scenario_t s_scenarios[] = {
      SCENARIO_NO_INJECT, SCENARIO_NO_INJECT, NULL, 0, false},
     {"card_instant", 100, 2000, 'D', false, 6, 0, 1, false, false, false, 0,
      SCENARIO_NO_INJECT, SCENARIO_NO_INJECT, NULL, 0, false},
-    {"card_eco", 100, 2000, 'D', false, 7, 0, 1, false, false, false, 0,
+    {"card_eco", 100, 2000, 'D', false, 4, 0, 1, false, false, false, 0,
      SCENARIO_NO_INJECT, SCENARIO_NO_INJECT, NULL, 0, false},
     {"card_music", 100, 2000, 'D', false, 8, 0, 1, false, false, false, 0,
      4U, SCENARIO_NO_INJECT, NULL, 0, false},
@@ -1018,7 +772,7 @@ static const char *snapshot_parse(int argc, char **argv)
 }
 
 /*
- * --car-color=#RRGGBB：覆盖车身颜色（对应 Qt 设置项 SettingsMgr.carColor）。
+ * --car-color=#RRGGBB：覆盖车身颜色。
  * 颜色属本地设置而非串口数据，因此在取到快照后覆盖视图字段。
  */
 static bool s_car_color_set;
@@ -1166,43 +920,53 @@ static void refresh_timer(lv_timer_t *timer)
 #if defined(CARMW_PLATFORM_BOARD)
     if(s_demo_mode) {
         /* 板端演示：内存串口 + 假 MCU，与 PC 演示同一套帧 */
-        fake_mcu_tick();
+        fake_mcu_service();
         car_link_pump(&s_link, 0);
+        (void)car_ui_key_pump(&s_link);
         car_port_memory_advance(&s_mem, REFRESH_MS);
     }
     else {
         upgrade_tick();
-        /* 真实方向盘按键（0x20）：取出队列并映射到界面，与 Qt 行为一致 */
+        logo_tick();
+        /* 真实方向盘按键（0x20）：取出队列并映射到界面 */
         (void)car_ui_key_pump(&s_link);
     }
 #else
+    static bool f5_held;
+    bool f5 = SDL_GetKeyboardState(NULL)[SDL_SCANCODE_F5] != 0;
+    if(f5 && !f5_held && !ui_app_reload_images()) {
+        fprintf(stderr, "Image reload failed. Check ./assets/src and press F5 to retry.\n");
+    }
+    f5_held = f5;
     if(s_scenario != NULL) {
         /* 固定场景：只回固定输入，不轮播、不读真实时钟 */
         scenario_tick();
         car_link_pump(&s_link, 0);// 从场景队列中取出帧
     }
     else {
-        fake_mcu_tick();// 进推进假 MCU 帧
+        fake_mcu_service();
         car_link_pump(&s_link, 0);// 从场景队列中取出帧
+        (void)car_ui_key_pump(&s_link);
         poll_keys();// 处理键盘按键
     }
 #endif
 
-    car_link_view(&s_link, &view);
+    car_link_view(&s_link, &view);// 取快照
 #if !defined(CARMW_PLATFORM_BOARD)
-    /* 车身颜色是本地设置项，链接层不产生该字段，PC 上由启动参数覆盖 */
-    if(s_car_color_set) {
-        view.state.car_color = s_car_color;
-    }
+    if(s_color_save_pending && lv_tick_elaps(s_color_edit_tick) >= 400U)
+        flush_dashboard_preferences();
     if(s_out_temp_on) {
         view.state.outside_temp_on = true;
     }
 #endif
 
 #if defined(CARMW_PLATFORM_BOARD)
-    /* 采样 ACC（0x34）：仅在真实帧到达后参与判定，下降沿触发统一落盘 */
-    if(view.state.acc.valid) {
+    /* 首个有效的 0x34 也可能就是熄火帧。保存策略由 saver 独立处理。 */
+    if(!s_demo_mode && view.state.acc.valid) {
         car_settings_saver_acc(&s_settings_saver, view.state.acc.on);
+        if(view.changed & CAR_CH_ACC) {
+            ui_boot_set_acc(view.state.acc.on);
+        }
     }
 #endif
 
@@ -1223,7 +987,7 @@ static void style_button_cb(lv_event_t *e)
 
     (void)e;
 
-    if(!ui_app_next_style()) {
+    if(!ui_app_style_switch_next()) {
         return;
     }
 
@@ -1246,6 +1010,115 @@ static void style_button_create(void)
     s_style_label = lv_label_create(btn);
     lv_label_set_text(s_style_label, desc != NULL ? desc->name : "STYLE");
     lv_obj_center(s_style_label);
+}
+
+/*
+ * --tips-only：跳过仪表页面，只在纯黑屏幕上创建提示弹窗，
+ * 按钮直接把事件写进本地 car_state_t，用于单独调试文案/图标。
+ */
+static bool s_tips_only;
+static ov_tips_t s_tips_only_ov;
+static car_state_t s_tips_only_state;
+
+static void tips_debug_buttons_create(void);
+
+static void tips_only_timer(lv_timer_t *timer)
+{
+    (void)timer;
+    ov_tips_apply(&s_tips_only_ov, &s_tips_only_state, false);
+}
+
+static void tips_only_start(void)
+{
+    lv_obj_t *scr = lv_screen_active();
+
+    lv_obj_set_style_bg_color(scr, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(scr, LV_OPA_COVER, 0);
+
+    car_state_init(&s_tips_only_state);
+    if(ov_tips_create(&s_tips_only_ov, scr)) {
+        tips_debug_buttons_create();
+        lv_timer_create(tips_only_timer, REFRESH_MS, NULL);
+    }
+}
+
+/*
+ * 0x40 告警位图调试注入：id 从 1 起、每字节 8 位、LSB 优先。
+ * data[0] 是子命令，所以 id 对应下标 = (id-1)/8 + 1，位号 = (id-1)%8。
+ */
+static void tips_debug_send_id(uint16_t id)
+{
+    uint8_t payload[5] = {0x40U, 0U, 0U, 0U, 0U};
+    uint16_t index;
+    uint8_t bit;
+
+    if(id == 0U) {
+        return;
+    }
+
+    index = (uint16_t)((id - 1U) / 8U) + 1U;
+    bit = (uint8_t)((id - 1U) % 8U);
+    if(index >= (uint16_t)sizeof(payload)) {
+        return;
+    }
+
+    if(s_tips_only) {
+        car_state_warn_event_push(&s_tips_only_state, id);
+        return;
+    }
+
+    payload[index] = (uint8_t)(1U << bit);
+    push_frame(0x16U, (uint8_t)CAR_OP_STATUS, payload, (uint16_t)(index + 1U));
+}
+
+static void tips_debug_btn_cb(lv_event_t *e)
+{
+    tips_debug_send_id((uint16_t)(uintptr_t)lv_event_get_user_data(e));
+}
+
+/* PC 演示用：左侧两列按钮，逐个注入 id 1~15 的 0x40 告警 */
+static void tips_debug_buttons_create(void)
+{
+    enum {
+        TIPS_TEST_ID_MIN = 1,
+        TIPS_TEST_ID_MAX = 15,
+        TIPS_BTN_COLS = 2,
+        TIPS_BTN_W = 168,
+        TIPS_BTN_H = 30,
+        TIPS_BTN_STEP = 36
+    };
+    const int32_t count = TIPS_TEST_ID_MAX - TIPS_TEST_ID_MIN + 1;
+    const int32_t rows = (count + TIPS_BTN_COLS - 1) / TIPS_BTN_COLS;
+    lv_obj_t *panel = lv_obj_create(lv_layer_top());
+    int32_t i;
+
+    lv_obj_remove_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(panel, 12 + TIPS_BTN_COLS * (TIPS_BTN_W + 6),
+                    12 + rows * TIPS_BTN_STEP);
+    lv_obj_set_pos(panel, 6, 240);
+    lv_obj_set_style_bg_color(panel, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(panel, LV_OPA_50, 0);
+    lv_obj_set_style_border_width(panel, 0, 0);
+    lv_obj_set_style_radius(panel, 6, 0);
+    lv_obj_set_style_pad_all(panel, 6, 0);
+
+    for(i = 0; i < count; ++i) {
+        const int32_t col = i / rows;
+        const int32_t row = i % rows;
+        const uint16_t id = (uint16_t)(TIPS_TEST_ID_MIN + i);
+        lv_obj_t *btn = lv_button_create(panel);
+        lv_obj_t *text;
+
+        lv_obj_set_size(btn, TIPS_BTN_W, TIPS_BTN_H);
+        lv_obj_set_pos(btn, 6 + col * (TIPS_BTN_W + 6),
+                       6 + row * TIPS_BTN_STEP);
+        lv_obj_add_event_cb(btn, tips_debug_btn_cb, LV_EVENT_CLICKED,
+                            (void *)(uintptr_t)id);
+
+        text = lv_label_create(btn);
+        lv_label_set_text_fmt(text, "id %u", (unsigned)id);
+        lv_obj_center(text);
+    }
 }
 #endif
 
@@ -1385,6 +1258,20 @@ int main(int argc, char **argv)
     lv_display_t *display;
 
 #if defined(CARMW_PLATFORM_BOARD)
+    /* 如果参数是 --check-usb，就只扫描升级文件，不启动 LVGL、串口或升级监控。*/
+    if(argc>=2 && !strcmp(argv[1],"--check-usb")) {
+        car_upgrade_package_t package;
+        if(argc>3) return 2;
+        bool found=argc==3 ? car_upgrade_scan_volume(argv[2], &package)
+                           : car_upgrade_find_usb("/mnt/usb", &package);
+        if(!found) {
+            fprintf(stderr,"No upgrade files detected in %s\n",argc==3?argv[2]:"/mnt/usb");
+            return 1;
+        }
+        printf("USB scan OK: %s  app=%d system=%d mcu=%d logo=%d\n",package.volume,
+               !!package.app[0],!!package.system[0],!!package.mcu[0],!!package.logo[0]);
+        return 0;
+    }
     const char *serial_device = getenv("CARMW_SERIAL");
     const char *demo_env = getenv("CARMW_DEMO");
     int argi;
@@ -1397,6 +1284,10 @@ int main(int argc, char **argv)
     if(demo_env != NULL && demo_env[0] != '\0' && strcmp(demo_env, "0") != 0) {
         s_demo_mode = true;
     }
+#ifdef CARMW_EMBED_ASSETS
+    /* 首次启动时，看门狗可能会弃用所选的发布目录。 */
+    if(!s_demo_mode && chdir("/opt/car")!=0) perror("chdir /opt/car");
+#endif
     signal(SIGINT, on_quit_signal);
     signal(SIGTERM, on_quit_signal);
     if(s_demo_mode) {
@@ -1421,6 +1312,16 @@ int main(int argc, char **argv)
         signal(SIGUSR1, on_snapshot_signal);
     }
 
+    {
+        int argi;
+
+        for(argi = 1; argi < argc; ++argi) {
+            if(strcmp(argv[argi], "--tips-only") == 0) {
+                s_tips_only = true;
+            }
+        }
+    }
+
     car_color_parse_args(argc, argv);
     out_temp_parse_args(argc, argv);
     settings_demo_parse_args(argc, argv);
@@ -1440,7 +1341,7 @@ int main(int argc, char **argv)
     }
 #endif
 
-    lv_init();
+    ui_lv_init();
 
 #if defined(CARMW_PLATFORM_BOARD)
     display = lv_linux_fbdev_create();// 创建 fbdev 显示设备
@@ -1469,6 +1370,14 @@ int main(int argc, char **argv)
     lv_sdl_keyboard_create();
 #endif
 
+    if(ui_should_quit()) {
+        ui_boot_play_shutdown(NULL);
+        car_link_stop(&s_link);
+        car_link_deinit(&s_link);
+        lv_deinit();
+        return 0;
+    }
+
 #if defined(CARMW_PLATFORM_BOARD)
     /* 本地设置：启动时读入内存，之后运行期只改内存，ACC 关闭时统一落盘 */
     if(!car_settings_load(&s_settings, CAR_SETTINGS_DEFAULT_PATH)) {// 加载本地设置
@@ -1482,20 +1391,33 @@ int main(int argc, char **argv)
                 s_settings.values.dial_style,
                 (unsigned long)s_settings.values.center_card_mask);
     }
-    if(!car_settings_saver_start(&s_settings_saver, &s_settings)) {// 启动本地设置保存器
+    if(!s_demo_mode && !car_settings_saver_start(&s_settings_saver, &s_settings)) {
         fprintf(stderr, "car_settings_saver_start failed\n");
         car_link_stop(&s_link);
         car_link_deinit(&s_link);
         return 1;
     }
 #else
-    car_settings_reset(&s_settings);// 重置本地设置
+    load_dashboard_preferences();
+    if(s_car_color_set)
+        s_settings.values.car_color_rgb = ((uint32_t)s_car_color.red << 16) |
+                                          ((uint32_t)s_car_color.green << 8) | s_car_color.blue;
     /* lamps_all 调试场景：打开 4H 门控，让码 36/33 也常亮 */
     if(s_scenario != NULL && s_scenario->lamp_codes == s_codes_all) {
         (void)car_settings_set_show_4h(&s_settings, true);
     }
 #endif
     car_settings_set_notify(&s_settings, settings_changed, NULL);// 设置本地设置变更通知回调
+
+#if !defined(CARMW_PLATFORM_BOARD)
+    if(s_tips_only) {
+        tips_only_start();// 纯黑屏幕 + 弹窗 + 注入按钮
+        ui_loop();
+        car_log_cleanup_shutdown();
+        car_link_deinit(&s_link);
+        return 0;
+    }
+#endif
 
     if(!ui_app_init()) {// 初始化 UI 应用
         fprintf(stderr, "ui_app_init failed\n");
@@ -1505,6 +1427,7 @@ int main(int argc, char **argv)
     ui_app_settings_set_cmd_cb(settings_send_cmd);// 设置 UI 应用命令回调
 #if defined(CARMW_PLATFORM_BOARD)
     ui_settings_page_set_cleanup_cb(settings_cleanup_start, settings_cleanup_status);
+    if(!s_demo_mode) ui_settings_page_set_logo_cb(settings_logo_start);
 #endif
 
     if(!ui_app_set_style(settings_start_style())) {// 设置 UI 应用样式
@@ -1514,7 +1437,7 @@ int main(int argc, char **argv)
 
 #if !defined(CARMW_PLATFORM_BOARD)
     if(s_scenario != NULL) {
-        /* 场景启动后直接切到目标卡片；场景演示不需要样式切换按钮 */
+        /* 场景启动后直接切到目标卡片 */
         ui_key_event_t evt;
         uint8_t i;
 
@@ -1523,9 +1446,16 @@ int main(int argc, char **argv)
         for(i = 0U; i < s_scenario->card; ++i) {
             ui_app_handle_key(&evt);
         }
-    }
-    else {
         style_button_create();
+    } else {
+        demo_controls_create(push_frame, &s_settings, s_settings_demo);
+    }
+#else
+    if(s_demo_mode) {
+        if(lv_evdev_discovery_start(NULL, NULL) != LV_RESULT_OK) {
+            fprintf(stderr, "demo: could not start /dev/input discovery\n");
+        }
+        demo_controls_create(push_frame, &s_settings, false);
     }
 #endif
 
@@ -1536,7 +1466,7 @@ int main(int argc, char **argv)
         const car_upgrade_config_t upgrade_config={
             .usb_root="/mnt/usb", .app_home="/opt/car", .system_root="/",
             .serial=SERIAL_DEVICE, .baud=SERIAL_BAUD,
-            .save_settings=upgrade_save_settings
+            .save_settings=upgrade_save_settings, .logo_enabled=upgrade_logo_enabled
         };
         s_upgrade=car_upgrade_create(&upgrade_config,&s_link);
         if(!s_upgrade) fprintf(stderr,"upgrade: could not start USB upgrade monitor\n");
@@ -1555,6 +1485,7 @@ int main(int argc, char **argv)
     printf("carmw UI demo: %dx%d, 关闭窗口退出\n", WINDOW_WIDTH, WINDOW_HEIGHT);
 #endif
     ui_loop();
+    ui_boot_play_shutdown(NULL);
     car_log_cleanup_shutdown();
 
 #if defined(CARMW_PLATFORM_BOARD)
@@ -1562,10 +1493,12 @@ int main(int argc, char **argv)
     lv_timer_delete(s_refresh_timer);
     car_upgrade_destroy(s_upgrade);
     s_upgrade=NULL;
-    if(!car_settings_saver_flush(&s_settings_saver, CAR_SETTINGS_SAVE_BUDGET_MS)) {
-        fprintf(stderr, "car_settings flush failed, 仍有未落盘修改\n");
+    if(!s_demo_mode) {
+        if(!car_settings_saver_flush(&s_settings_saver, CAR_SETTINGS_SAVE_BUDGET_MS)) {
+            fprintf(stderr, "car_settings flush failed, 仍有未落盘修改\n");
+        }
+        car_settings_saver_stop(&s_settings_saver);
     }
-    car_settings_saver_stop(&s_settings_saver);
     car_link_stop(&s_link);
     car_link_deinit(&s_link);
     ui_app_deinit();

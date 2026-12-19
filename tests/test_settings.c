@@ -62,7 +62,7 @@ static void test_defaults(void)
     CHECK(settings.values.unit_mileage == CAR_UNIT_METRIC);
     CHECK(settings.values.unit_temperature == CAR_UNIT_METRIC);
     CHECK(settings.values.dark_mode == 0U);
-    CHECK(strcmp(settings.values.dial_style, "forester1") == 0);
+    CHECK(strcmp(settings.values.dial_style, "violet_twin") == 0);
     CHECK(settings.values.center_card_mask == CAR_SETTINGS_CARD_DEFAULT);
     /* Qt SettingsManager：outTemperature / avgFuelOnOff 缺省关，gearOnOff 缺省开 */
     CHECK(settings.values.out_temperature == 0U);
@@ -84,6 +84,8 @@ static void test_defaults(void)
     CHECK(settings.values.radar_on == 1U);
     CHECK(settings.values.show_4h == 0U);
     CHECK(settings.values.animation_style == 0U);
+    CHECK(settings.values.boot_logo_on == 1U);
+    CHECK(!car_settings_set_boot_logo(&settings, true));
     CHECK(!car_settings_set_animation_style(&settings, 2U));
     CHECK(!car_settings_set_animation_style(&settings, 0U));
     CHECK(!car_settings_dirty(&settings));
@@ -101,7 +103,7 @@ static void test_load_missing_file(void)
     CHECK(car_settings_load(&settings, path));
     CHECK(!car_settings_dirty(&settings));
     CHECK(strcmp(settings.path, path) == 0);
-    CHECK(strcmp(settings.values.dial_style, "forester1") == 0);
+    CHECK(strcmp(settings.values.dial_style, "violet_twin") == 0);
 }
 
 static void test_invalid_values_fall_back(void)
@@ -122,6 +124,7 @@ static void test_invalid_values_fall_back(void)
           "dark_mode=9\n"
           "dial_style=\n"
           "center_card_mask=12\n"
+          "boot_logo_on=2\n"
           "unknown_key=3\n",
           fp);
     (void)fclose(fp);
@@ -131,9 +134,27 @@ static void test_invalid_values_fall_back(void)
     CHECK(settings.values.unit_mileage == CAR_UNIT_METRIC);      /* 非法回退 */
     CHECK(settings.values.unit_temperature == CAR_UNIT_IMPERIAL); /* 合法保留 */
     CHECK(settings.values.dark_mode == 0U);
-    CHECK(strcmp(settings.values.dial_style, "forester1") == 0);
+    CHECK(strcmp(settings.values.dial_style, "violet_twin") == 0);
     CHECK(settings.values.center_card_mask == 12U);
+    CHECK(settings.values.boot_logo_on == 1U);
     CHECK(!car_settings_dirty(&settings));
+    (void)unlink(path);
+}
+
+static void test_legacy_dial_style(void)
+{
+    char path[200];
+    car_settings_t settings;
+    make_path(path, sizeof(path), "setting.cfg");
+    FILE *fp = fopen(path, "w");
+    CHECK(fp != NULL);
+    if(!fp) return;
+    fputs("dial_style=forester1\nunit_temperature=1\n", fp);
+    fclose(fp);
+    car_settings_reset(&settings);
+    CHECK(car_settings_load(&settings, path));
+    CHECK(strcmp(settings.values.dial_style, "violet_twin") == 0);
+    CHECK(settings.values.unit_temperature == CAR_UNIT_IMPERIAL);
     (void)unlink(path);
 }
 
@@ -154,7 +175,7 @@ static void test_dirty_and_notify(void)
 
     /* 值未变化：不产生 dirty、不通知 */
     CHECK(!car_settings_set_dark_mode(&settings, 0U));
-    CHECK(!car_settings_set_dial_style(&settings, "forester1"));
+    CHECK(!car_settings_set_dial_style(&settings, "violet_twin"));
     CHECK(!car_settings_set_unit(&settings, CAR_UNIT_METRIC, CAR_UNIT_METRIC,
                                   CAR_UNIT_METRIC, CAR_UNIT_METRIC));
     CHECK(!car_settings_dirty(&settings));
@@ -179,7 +200,7 @@ static void test_dirty_and_notify(void)
     CHECK(g_notify_mask == CAR_SETTINGS_CHANGED_DARK_MODE);
     CHECK(car_settings_set_dial_style(&settings, "general1"));
     CHECK(g_notify_mask == CAR_SETTINGS_CHANGED_DIAL_STYLE);
-    CHECK(car_settings_set_center_card_mask(&settings, 0x1F));
+    CHECK(car_settings_set_center_card_mask(&settings, CAR_SETTINGS_CARD_DEFAULT ^ 1U));
     CHECK(g_notify_mask == CAR_SETTINGS_CHANGED_CENTER_CARD);
     /* 行车信息开关：同值返回 false 且不通知 */
     CHECK(!car_settings_set_gear_on(&settings, true));
@@ -253,7 +274,8 @@ static void test_save_and_reload(void)
     CHECK(car_settings_set_unit(&settings, CAR_UNIT_IMPERIAL, CAR_UNIT_IMPERIAL,
                                 CAR_UNIT_THREE, CAR_UNIT_IMPERIAL));
     CHECK(car_settings_set_dark_mode(&settings, 1U));
-    CHECK(car_settings_set_dial_style(&settings, "general12"));
+    CHECK(car_settings_set_dial_style(&settings, "general13"));
+    CHECK(car_settings_set_digital_speed_on(&settings, false));
     CHECK(car_settings_set_center_card_mask(&settings, 0x15));
     CHECK(car_settings_set_out_temperature(&settings, true));
     CHECK(car_settings_set_gear_on(&settings, false));
@@ -295,7 +317,8 @@ static void test_save_and_reload(void)
     CHECK(reloaded.values.unit_fuel == CAR_UNIT_THREE);
     CHECK(reloaded.values.unit_pressure == CAR_UNIT_IMPERIAL);
     CHECK(reloaded.values.dark_mode == 1U);
-    CHECK(strcmp(reloaded.values.dial_style, "general12") == 0);
+    CHECK(strcmp(reloaded.values.dial_style, "general13") == 0);
+    CHECK(reloaded.values.digital_speed_on == 0U);
     CHECK(reloaded.values.center_card_mask == 0x15U);
     CHECK(reloaded.values.out_temperature == 1U);
     CHECK(reloaded.values.gear_on == 0U);
@@ -564,6 +587,7 @@ static void test_eco_history(void)
     CHECK(reloaded.values.eco_history_x10[1] == 80U);
     CHECK(reloaded.values.eco_history_x10[2] == 92U);
     CHECK(reloaded.values.eco_history_x10[3] == 120U);
+    CHECK(reloaded.values.eco_best_x10 == 120U);
     CHECK(!car_settings_dirty(&reloaded));
 
     /* resetAllData：4 条全部清零；已全 0 时再 reset 返回 false */
@@ -573,6 +597,7 @@ static void test_eco_history(void)
     CHECK(settings.values.eco_history_x10[1] == 0U);
     CHECK(settings.values.eco_history_x10[2] == 0U);
     CHECK(settings.values.eco_history_x10[3] == 0U);
+    CHECK(settings.values.eco_best_x10 == CAR_SETTINGS_ECO_HISTORY_SCALE_X10);
     CHECK(!car_settings_eco_history_reset(&settings));
     CHECK(!car_settings_eco_history_reset(NULL));
     CHECK(!car_settings_eco_history_push(NULL, 10U));
@@ -638,6 +663,7 @@ static void test_language_factory_persistence(void)
     CHECK(!car_settings_set_factory(&settings, 0x800, true, true, false, 57));
     CHECK(!car_settings_set_factory(&settings, 1, true, true, false, 60));
     CHECK(car_settings_set_factory(&settings, 0x555, false, false, true, 69));
+    CHECK(car_settings_set_boot_logo(&settings, false));
     uint64_t version = car_settings_snapshot(&settings, &snapshot);
     CHECK(car_settings_save(&snapshot, version, &settings));
     car_settings_reset(&loaded);
@@ -645,6 +671,7 @@ static void test_language_factory_persistence(void)
     CHECK(loaded.values.language == 0 && loaded.values.factory_features == 0x555);
     CHECK(!loaded.values.tire_on && !loaded.values.door_on);
     CHECK(loaded.values.fuel_filler_right && loaded.values.fuel_tank == 69);
+    CHECK(!loaded.values.boot_logo_on && loaded.values.animation_style == 0U);
     CHECK(!car_settings_dirty(&loaded));
     CHECK(car_settings_set_language(&loaded, 1));
     (void)unlink(path);
@@ -660,6 +687,7 @@ int main(void)
 
     test_defaults();
     test_load_missing_file();
+    test_legacy_dial_style();
     test_invalid_values_fall_back();
     test_dirty_and_notify();
     test_save_and_reload();

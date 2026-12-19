@@ -6,6 +6,7 @@
  */
 #include "ui/widgets/ui_dial.h"
 
+#include "src/misc/lv_area_private.h"
 #include "ui/ui_assets.h"
 #include "ui/ui_theme.h"
 
@@ -57,6 +58,7 @@ static void sweep_after_flush(lv_event_t *event)
     lv_anim_start(&anim);
 }
 
+/// 仅在表盘扫动动画中调用，避免在非动画中重复创建动画
 void ui_dial_sweep_arm(ui_dial_sweep_t *sweep, lv_display_t *display, void *page, lv_anim_exec_xcb_t update)
 {
     sweep->page = page;
@@ -72,9 +74,92 @@ void ui_dial_sweep_cancel(ui_dial_sweep_t *sweep, lv_display_t *display)
     sweep->active = false;
 }
 
+/* Convert needle travel to clockwise arc angles measured from three o'clock. */
+static void band_angles(const ui_dial_band_t *band, int from, int to, int *start, int *end)
+{
+    int zero = (band->zero_rotation + 270) % 360;
+    bool clockwise = band->end_rotation > band->zero_rotation;
+    *start = zero + (clockwise ? from : -to);
+    *end = zero + (clockwise ? to : -from);
+    if(*start < 0) {
+        *start += 360;
+        *end += 360;
+    }
+}
+
+static lv_point_t band_center(const ui_dial_band_t *band)
+{
+    lv_area_t bounds;
+    lv_obj_get_coords(band->surface, &bounds);
+    return (lv_point_t){bounds.x1 + lv_area_get_width(&bounds) / 2,
+                        bounds.y1 + lv_area_get_height(&bounds) / 2};
+}
+
+static void draw_band(lv_event_t *event)
+{
+    ui_dial_band_t *band = lv_event_get_user_data(event);
+    int degrees = band->lit_degrees;
+    if(!degrees) return;
+    int start, end;
+    band_angles(band, 0, degrees, &start, &end);
+    lv_draw_arc_dsc_t arc;
+    lv_draw_arc_dsc_init(&arc);
+    lv_point_t center = band_center(band);
+    arc.center.x = center.x;
+    arc.center.y = center.y;
+    arc.radius = band->radius;
+    arc.width = band->width;
+    arc.color = band->color;
+    arc.opa = LV_OPA_60;
+    arc.start_angle = start % 360;
+    arc.end_angle = end % 360;
+    lv_draw_arc(lv_event_get_layer(event), &arc);
+}
+
+void ui_dial_band_init(ui_dial_band_t *band, lv_obj_t *surface, int radius, int width,
+                       int zero_rotation, int end_rotation, lv_color_t color)
+{
+    *band = (ui_dial_band_t){.surface = surface, .radius = radius, .width = width,
+                             .zero_rotation = zero_rotation, .end_rotation = end_rotation, .color = color};
+    lv_obj_add_event_cb(surface, draw_band, LV_EVENT_DRAW_MAIN_END, band);
+}
+
+void ui_dial_band_set_rotation(ui_dial_band_t *band, int32_t angle_tenths)
+{
+    if(!band->surface) return;
+    int range = band->end_rotation - band->zero_rotation;
+    int delta = angle_tenths - band->zero_rotation * 10;
+    int degrees = LV_CLAMP(0, ((range < 0 ? -delta : delta) + 5) / 10, LV_ABS(range));
+    int first_dirty = LV_MIN(band->lit_degrees, degrees);
+    int dirty_degrees = LV_MAX(band->lit_degrees, degrees);
+    if(band->alpha_mask) {
+        int tenths = LV_CLAMP(0, range < 0 ? -delta : delta, LV_ABS(range) * 10);
+        if(tenths == band->mask_tenths) return;
+        ui_forester_band_update_mask(band, tenths);
+        /* Round outwards, including sub-degree strokes at zero. */
+        first_dirty = 0;
+        dirty_degrees++;
+    }
+    band->lit_degrees = degrees;
+    lv_point_t center = band_center(band);
+    /* Only the Forester gradient changes behind the moving endpoint. */
+    for(int from = first_dirty; from < dirty_degrees; from += 30) {
+        int start, end;
+        band_angles(band, from, LV_MIN(from + 30, dirty_degrees), &start, &end);
+        lv_area_t dirty;
+        lv_draw_arc_get_area(center.x, center.y, band->radius, start, end, band->width, false, &dirty);
+        /* Forester Canvas endpoints differ from the needle by up to one degree. */
+        int pad = band->alpha_mask ? 8 : 2;
+        lv_area_increase(&dirty, pad, pad);
+        lv_obj_invalidate_area(band->surface, &dirty);
+    }
+}
+
 static void needle_angle_cb(void *needle, int32_t angle)
 {
+    ui_dial_t *dial = lv_obj_get_user_data(needle);
     lv_image_set_rotation(needle, angle);
+    ui_dial_band_set_rotation(&dial->band, angle);
 }
 
 void ui_dial_create(ui_dial_t *dial, lv_obj_t *parent, int32_t x, int32_t y,
@@ -88,6 +173,7 @@ void ui_dial_create(ui_dial_t *dial, lv_obj_t *parent, int32_t x, int32_t y,
         return;
     }
 
+    dial->band = (ui_dial_band_t){0};
     dial->sweep = NULL;
     dial->size = size;
     dial->target_angle = angle;
@@ -103,6 +189,7 @@ void ui_dial_create(ui_dial_t *dial, lv_obj_t *parent, int32_t x, int32_t y,
     /* 指针：轴心设在表盘中心，绕中心旋转。
      * 指针图已按笔尖真实范围裁剪，因此摆放坐标和轴心由调用方按裁剪偏移给出。 */
     dial->needle = lv_image_create(dial->root);
+    lv_obj_set_user_data(dial->needle, dial);
     lv_image_set_src(dial->needle, needle);
     lv_obj_set_pos(dial->needle, needle_x, needle_y);
     lv_image_set_pivot(dial->needle, pivot_x, pivot_y);
@@ -121,7 +208,7 @@ void ui_dial_set_angle(ui_dial_t *dial, int32_t angle)
 
     if(dial->sweep && dial->sweep->active) {
         dial->target_angle = angle;
-        lv_image_set_rotation(dial->needle, angle);
+        needle_angle_cb(dial->needle, angle);
         return;
     }
 

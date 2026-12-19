@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ui/ui_common.h"
 #include "ui/ui_display.h"
 
 static int failures;
@@ -61,7 +62,7 @@ static void check_format(lv_color_format_t format, lv_display_render_mode_t mode
 
 int main(void)
 {
-    lv_init();
+    ui_lv_init();
     check_format(LV_COLOR_FORMAT_XRGB8888, LV_DISPLAY_RENDER_MODE_PARTIAL);
     check_format(LV_COLOR_FORMAT_XRGB8888, LV_DISPLAY_RENDER_MODE_DIRECT);
     check_format(LV_COLOR_FORMAT_XRGB8888, LV_DISPLAY_RENDER_MODE_FULL);

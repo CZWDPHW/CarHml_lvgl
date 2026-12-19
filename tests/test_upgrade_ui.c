@@ -1,4 +1,5 @@
 #include "test_util.h"
+#include "ui/ui_common.h"
 #include "ui/overlays/ui_upgrade_popup.h"
 #include "ui/ui_app.h"
 #include "ui/car_ui_key.h"
@@ -48,12 +49,12 @@ static void save(const char *prefix, const char *variant)
 }
 int main(int argc, char **argv)
 {
-    lv_init(); lv_display_t *display=lv_display_create(1920,720); CHECK(display);
+    ui_lv_init(); lv_display_t *display=lv_display_create(1920,720); CHECK(display);
     lv_timer_pause(lv_display_get_refr_timer(display));
     lv_display_set_color_format(display,LV_COLOR_FORMAT_XRGB8888);
     lv_display_set_flush_cb(display,flush);
     lv_display_set_buffers(display,frame,NULL,sizeof(frame),LV_DISPLAY_RENDER_MODE_DIRECT);
-    CHECK(ui_app_init()); CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_init()); CHECK(ui_app_set_style("violet_twin"));
     car_settings_t settings; car_settings_reset(&settings); ui_app_settings_set_settings(&settings);
     car_state_view_t view={0}; view.has_data=true; ui_app_apply(&view);
     car_upgrade_status_t s={0}; s.visible=true; s.busy=true;
@@ -66,6 +67,11 @@ int main(int argc, char **argv)
         CHECK(lv_obj_get_width(dialog)==800 && lv_obj_get_height(dialog)==580);
         lv_area_t bounds; lv_obj_get_coords(dialog,&bounds);
         CHECK(bounds.x1==560 && bounds.y1==70); check_labels(dialog,&bounds);
+        lv_obj_t *logo=lv_obj_get_child(dialog,1+CAR_UPGRADE_LOGO);
+        CHECK(lv_obj_has_flag(logo,LV_OBJ_FLAG_HIDDEN));
+        s.phase[CAR_UPGRADE_LOGO]=CAR_UPGRADE_SUCCESS; ++s.revision;
+        ui_upgrade_popup_update(&s,(uint8_t)lang,5); lv_obj_update_layout(root);
+        CHECK(!lv_obj_has_flag(logo,LV_OBJ_FLAG_HIDDEN)); check_labels(dialog,&bounds);
         if(argc>1) save(argv[1],lang?"progress-en":"progress-zh");
         /* Both direct UI keys and the special steering routes are blocked. */
         ui_app_settings_open(); CHECK(!ui_app_settings_is_open());
@@ -83,6 +89,13 @@ int main(int argc, char **argv)
         s.phase[1]=CAR_UPGRADE_FAILED; ++s.revision;
         ui_upgrade_popup_update(&s,(uint8_t)lang,5); lv_obj_update_layout(root); check_labels(dialog,&bounds);
         if(argc>1) save(argv[1],lang?"failure-en":"failure-zh");
+        s.phase[CAR_UPGRADE_LOGO]=CAR_UPGRADE_CURRENT; ++s.revision;
+        ui_upgrade_popup_update(&s,(uint8_t)lang,5); lv_obj_update_layout(root); check_labels(dialog,&bounds);
+        for(int phase=CAR_UPGRADE_LOGO_WRITING;phase<=CAR_UPGRADE_LOGO_DEFERRED;++phase) {
+            s.phase[CAR_UPGRADE_LOGO]=(car_upgrade_phase_t)phase; ++s.revision;
+            ui_upgrade_popup_update(&s,(uint8_t)lang,5); lv_obj_update_layout(root); check_labels(dialog,&bounds);
+        }
+        s.phase[CAR_UPGRADE_LOGO]=CAR_UPGRADE_MISSING;
         s.busy=true; s.finished=false; s.reboot_required=false; s.phase[1]=CAR_UPGRADE_TRANSFERRING;
     }
     s.visible=false; ui_upgrade_popup_update(&s,0,0); CHECK(!ui_upgrade_popup_active());

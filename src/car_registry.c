@@ -101,7 +101,10 @@ const char *car_cmd_name(uint8_t cmd_id)
 
     return desc != NULL ? desc->name : "Unknown";
 }
-
+/*
+ * 解析器策略：检查命令长度是否在允许范围内。
+ * 该函数由 car_parser 调用，user 参数未使用。
+*/
 bool car_registry_accept(uint8_t cmd_id, uint16_t len, void *user)
 {
     (void)user;

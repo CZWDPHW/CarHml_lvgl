@@ -6,7 +6,7 @@
  *   标题 "胎压信息" 36 号、宽 486、topMargin 25、水平居中
  *   胎压区 432×320：水平居中，y 固定 58（不垂直居中）→ 卡片内 (77,58)
  *   车体底图 396×386 水平居中于胎压区 → 卡片内 (95,58)
- *   四张异常高亮图与底图同尺寸同位置，胎压状态 > 1（偏低/偏高）时叠加显示
+ *   各轮异常高亮图与底图同尺寸同位置，状态 2/3 黄色，4 红色
  *   四个文字块 (52,77)/(328,77)/(52,233)/(328,233)：
  *     左列 Row 固定 -18 → 文字起点 34；右列 leftMagrin = -32 → 文字起点 296
  *
@@ -38,7 +38,16 @@
 
 #define TIRE_NO_VALUE  0x0FFFU
 
-/* bin 图：尺寸在 bin 头里，这里只设位置 */
+static const struct {
+    const char *red;
+    const char *yellow;
+} tire_highlights[] = {
+    {UI_IMG("TirePressure/left_front.png"),  UI_IMG("TirePressure/left_front_yellow.png")},
+    {UI_IMG("TirePressure/right_front.png"), UI_IMG("TirePressure/right_front_yellow.png")},
+    {UI_IMG("TirePressure/left_after.png"),  UI_IMG("TirePressure/left_after_yellow.png")},
+    {UI_IMG("TirePressure/right_after.png"), UI_IMG("TirePressure/right_after_yellow.png")},
+};
+
 static lv_obj_t *tire_image(lv_obj_t *parent, const char *path,
                             int32_t x, int32_t y)
 {
@@ -55,7 +64,7 @@ static void block_create(tire_card_t *card, uint8_t i, lv_obj_t *area,
 {
     lv_obj_t *row = ui_blank_container(area);
 
-       lv_obj_set_pos(row, x, y);
+    lv_obj_set_pos(row, x, y);
     lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START,
@@ -108,29 +117,19 @@ bool tire_card_create(tire_card_t *card, lv_obj_t *parent)
     card->img_car = tire_image(card->root, UI_IMG("TirePressure/car.png"),
                                IMG_X, IMG_Y);
 
-    card->img_warn[0] = tire_image(card->root,
-                                   UI_IMG("TirePressure/left_front.png"),
-                                   IMG_X, IMG_Y);
-    card->img_warn[1] = tire_image(card->root,
-                                   UI_IMG("TirePressure/right_front.png"),
-                                   IMG_X, IMG_Y);
-    card->img_warn[2] = tire_image(card->root,
-                                   UI_IMG("TirePressure/left_after.png"),
-                                   IMG_X, IMG_Y);
-    card->img_warn[3] = tire_image(card->root,
-                                   UI_IMG("TirePressure/right_after.png"),
-                                   IMG_X, IMG_Y);
-
-    block_create(card, 0U, area, 34, 77);      /* 左前 */
-    block_create(card, 1U, area, 296, 77);     /* 右前（leftMagrin -32） */
-    block_create(card, 2U, area, 34, 233);     /* 左后 */
-    block_create(card, 3U, area, 296, 233);    /* 右后（leftMagrin -32） */
-
     for(i = 0U; i < 4U; ++i) {
-        card->last_kpa[i] = 0xFFFFU;
-        card->last_state[i] = 0xFFU;
+        card->img_warn[i] = lv_image_create(card->root);
+        lv_obj_set_pos(card->img_warn[i], IMG_X, IMG_Y);
         lv_obj_add_flag(card->img_warn[i], LV_OBJ_FLAG_HIDDEN);
+        card->last_highlight[i] = NULL;
+        card->last_kpa[i] = 0xFFFFU;
     }
+
+    block_create(card, 0U, area, 34, 58);      /* 左前 */
+    block_create(card, 1U, area, 321, 58);     /* 右前（leftMagrin -32） */
+    block_create(card, 2U, area, 34, 214);     /* 左后 */
+    block_create(card, 3U, area, 321, 214);    /* 右后（leftMagrin -32） */
+
     card->last_unit = 0xFFU;
 
     return true;
@@ -179,15 +178,18 @@ void tire_card_apply(tire_card_t *card, const car_state_t *state)
 
     for(i = 0U; i < 4U; ++i) {
         const car_tire_t *tire = &state->tires.wheels[i];
-        uint8_t warn = (tire->valid && tire->state > 1U) ? 1U : 0U;
+        const char *highlight = NULL;
         char buf[16];
         const char *suffix;
 
-        /* 异常高亮：状态 2 偏低 / 3 偏高（Qt: visible: state > 1） */
-        if(warn != card->last_state[i]) {
-            card->last_state[i] = warn;
-
-            if(warn != 0U) {
+        if(tire->valid && tire->state > 1U) {
+            highlight = (tire->state == 2U || tire->state == 3U)
+                        ? tire_highlights[i].yellow : tire_highlights[i].red;
+        }
+        if(highlight != card->last_highlight[i]) {
+            card->last_highlight[i] = highlight;
+            if(highlight != NULL) {
+                lv_image_set_src(card->img_warn[i], highlight);
                 lv_obj_remove_flag(card->img_warn[i], LV_OBJ_FLAG_HIDDEN);
             }
             else {

@@ -16,10 +16,14 @@
  * 不属于 Subaru Forester，因此不会出现在 Forester 的风格列表里。
  */
 static const ui_style_desc_t s_styles[] = {
-    { "forester1", "SubaruForester1", "subaru_forester", true,
-      &page_subaru_forester1_vtbl },
-    { "general12", "GeneralUi12", "subaru_forester", true, &page_general12_vtbl },
-    { "general1", "GeneralUi1", "public_ui", true, &page_general1_vtbl },
+    { "violet_twin", "Violet Twin", "subaru_forester", true,
+      &page_violet_twin_vtbl, .settings_pos = {663, 120} },
+    { "general12", "GeneralUi12", "subaru_forester", true, &page_general12_vtbl,
+      .settings_pos = {24, 151} },
+    { "general13", "GeneralUi13", "subaru_forester", true, &page_general13_vtbl,
+      .settings_pos = {663, 160} },
+    { "general1", "GeneralUi1", "public_ui", true, &page_general1_vtbl,
+      .settings_pos = {1200, 120} },
 };
 
 /* 返回注册表中的样式总数 */
@@ -148,7 +152,7 @@ const ui_style_desc_t *ui_style_next_for_vehicle(const ui_style_desc_t *current)
     return ui_style_vehicle_at(current->vehicle, (index + 1U) % count);
 }
 
-/* 默认样式：注册表中第一个可用项（当前为 Forester Style1） */
+/* 默认样式：注册表中第一个可用项（当前为 Violet Twin） */
 const ui_style_desc_t *ui_style_default(void)
 {
     for(size_t i = 0; i < ui_style_count(); i++) {

@@ -1,0 +1,53 @@
+# The assembler copies the original bytes directly into the ELF read-only segment.
+# Keep the C index in the same order as the .incbin directives for binary search.
+set(asset_root "${CMAKE_CURRENT_SOURCE_DIR}/assets")
+file(GLOB_RECURSE images CONFIGURE_DEPENDS
+    "${asset_root}/src/*.png" "${asset_root}/src/*.gif"
+    "${asset_root}/src/*.jpg" "${asset_root}/src/*.jpeg" "${asset_root}/src/*.svg")
+if(NOT images)
+    message(FATAL_ERROR "No dashboard images found in ${asset_root}/src")
+endif()
+list(SORT images)
+set(blob ".section .rodata\n.balign 4\n.global ui_asset_data\nui_asset_data:\n")
+set(index "")
+set(offset 0)
+foreach(image IN LISTS images)
+    file(RELATIVE_PATH path "${asset_root}" "${image}")
+    file(SIZE "${image}" size)
+    # Assembly caches may only hash the .s file, without following .incbin.
+    file(SHA256 "${image}" digest)
+    string(APPEND blob "/* ${digest} */\n.incbin \"${image}\"\n")
+    string(APPEND index "    {\"/${path}\", ${offset}U, ${size}U},\n")
+    math(EXPR offset "${offset} + ${size}")
+endforeach()
+
+# Use precomputed dirty rectangles only with their exact source animation.
+# A replacement GIF still works on builds without Python or Pillow.
+set(shutdown_meta "${asset_root}/compiled/shutdown.inc")
+set(shutdown_blob "${asset_root}/compiled/shutdown.bin")
+set(asset_deps ${images})
+if(EXISTS "${shutdown_meta}" AND EXISTS "${shutdown_blob}" AND EXISTS "${asset_root}/src/Boot/car_shutdown.gif")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shutdown_meta}" "${shutdown_blob}")
+    file(SHA256 "${asset_root}/src/Boot/car_shutdown.gif" shutdown_hash)
+    file(SHA256 "${shutdown_blob}" blob_hash)
+    file(STRINGS "${shutdown_meta}" shutdown_header LIMIT_COUNT 1)
+    if(shutdown_header MATCHES "${shutdown_hash}, data ${blob_hash}")
+        string(APPEND blob "/* ${blob_hash} */\n.global ui_shutdown_data\nui_shutdown_data:\n.incbin \"${shutdown_blob}\"\n")
+        list(APPEND asset_deps "${shutdown_blob}")
+        target_sources(carmw_ui PRIVATE src/ui/ui_shutdown.c)
+        target_compile_definitions(carmw_ui PUBLIC CARMW_SHUTDOWN_FRAMES=1)
+    else()
+        message(STATUS "Using original GIF. Run python tools/shutdown_frames.py to refresh T113 frames.")
+    endif()
+endif()
+string(APPEND blob ".section .note.GNU-stack,\"\",%progbits\n")
+set(asm_file "${CMAKE_CURRENT_BINARY_DIR}/ui_asset_data.s")
+file(GENERATE OUTPUT "${asm_file}" CONTENT "${blob}")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/ui_asset_index.inc" CONTENT "${index}")
+# Recompute sizes on edits. Same-size replacements also need to reassemble the blob.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${images})
+set_source_files_properties("${asm_file}" PROPERTIES OBJECT_DEPENDS "${asset_deps}")
+target_sources(carmw_ui PRIVATE src/ui/ui_asset_fs.c "${asm_file}")
+target_include_directories(carmw_ui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+list(LENGTH images count)
+message(STATUS "Embedding ${count} dashboard images (${offset} bytes)")

@@ -95,9 +95,9 @@ void test_link_suite(void)
         CHECK(car_link_stats(&link)->frames_unknown == 1);
     }
 
-    /* ---- 5. 长度合法但内容非法（转速 10001）：回 0xF3 ---- */
+    /* ---- 5. 转速越界（12000 rpm）：车速仍入库并回 ACK ---- */
     {
-        const uint8_t payload[4] = {0x00, 0x10, 0x27, 0x11}; /* 10001 rpm */
+        const uint8_t payload[4] = {0x00, 0xA0, 0x2E, 0xE0}; /* 160 km/h, 12000 rpm */
         size_t flen = car_frame_encode(0x04, (uint8_t)CAR_OP_STATUS, payload, 4,
                                        frame, sizeof(frame));
 
@@ -106,12 +106,13 @@ void test_link_suite(void)
         car_link_pump(&link, 0);
 
         car_link_view(&link, &view);
+        CHECK(view.state.speed_rpm.speed_kph == 160);
         CHECK(view.state.speed_rpm.engine_rpm == 5000); /* 保持上一次的值 */
 
         n = car_port_memory_take(&mem, out, sizeof(out));
         CHECK(n == 1);
-        CHECK(out[0] == CAR_ACK_INVALID);
-        CHECK(car_link_stats(&link)->frames_rejected == 1);
+        CHECK(out[0] == CAR_ACK_OK);
+        CHECK(car_link_stats(&link)->frames_rejected == 0);
     }
 
     /* ---- 6. 下发命令：入队 -> pump 写出，字节完全符合协议 ---- */
@@ -171,7 +172,7 @@ void test_link_suite(void)
         car_link_pump(&link, 0);
 
         car_link_view(&link, &view);
-        CHECK(view.state.speed_rpm.speed_kph == 120); /* 半帧还不算数 */
+        CHECK(view.state.speed_rpm.speed_kph == 160); /* 半帧还不算数 */
 
         car_port_memory_advance(&mem, 100);
         car_port_memory_push(&mem, frame + 4, flen - 4);
@@ -238,16 +239,16 @@ void test_link_suite(void)
     {
         const car_link_stats_t *stats = car_link_stats(&link);
 
-        /* 收帧：2 正常车速 + 1 坏校验 + 1 未登记 + 1 非法转速 + 1 按键
+        /* 收帧：1 正常车速 + 1 坏校验 + 1 未登记 + 1 转速越界 + 1 按键
          *       + 1 拆分车速 + 2 握手状态 = 8 */
         CHECK(stats->frames_rx == 8);
-        CHECK(stats->frames_decoded == 5);
-        CHECK(stats->frames_rejected == 1);
+        CHECK(stats->frames_decoded == 6);
+        CHECK(stats->frames_rejected == 0);
         CHECK(stats->frames_unknown == 1);
         CHECK(stats->tx_queued == 1);
         CHECK(stats->session_commands == 15); /* 2 条握手 + 13 条批量 */
-        CHECK(stats->acks == 5);
-        CHECK(stats->nacks == 3); /* 0xF0 x1 + 0xF3 x2 */
+        CHECK(stats->acks == 6);
+        CHECK(stats->nacks == 2); /* 0xF0 x1 + 0xF3 x1 */
     }
 
     /* ---- 12. 未打开 port 时的降级：不崩、状态仍可读 ---- */

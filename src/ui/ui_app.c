@@ -8,6 +8,9 @@
 #include "ui/ui_app.h"
 
 #include <string.h>
+#ifdef CARMW_PLATFORM_PC
+#include "src/misc/cache/instance/lv_image_cache.h"
+#endif
 #ifdef CARMW_PLATFORM_BOARD
 #include <stdio.h>
 #endif
@@ -30,7 +33,6 @@ static ui_node_t *s_node;
 static const ui_style_desc_t *s_desc;
 static car_state_view_t s_last_view;
 static bool s_has_view;
-static car_units_t s_mcu_units;
 
 #ifdef CARMW_PLATFORM_BOARD
 static uint32_t s_style_tick;
@@ -53,7 +55,7 @@ static void style_flush_finish(lv_event_t *event)
 /* 设置菜单：覆盖层对象 + 跨样式保存在这里的会话状态 */
 static ui_settings_page_t s_settings_page;
 static bool s_settings_open;
-static uint32_t s_settings_tick;
+static uint32_t s_settings_tick;// 设置页打开时间
 static car_settings_t *s_settings_store;
 /* 命令通道：设置页下发 + 样式切换后向 MCU 重新取数 */
 static ui_app_settings_cmd_cb_t s_cmd_cb;
@@ -81,7 +83,7 @@ static void settings_sync(void)
     ui_settings_page_set_active(&s_settings_page, visible);
 }
 
-static void settings_tick_restart(void)
+void ui_app_settings_activity(void)
 {
     s_settings_tick = lv_tick_get();
 }
@@ -187,7 +189,7 @@ void ui_app_deinit(void)
  * 任一环节失败时回滚到“无样式”状态并返回 false。
  * 设置覆盖层在舞台上层，不受影响；装好后重新提到最前。
  */
-bool ui_app_set_style(const char *id)
+static bool load_style(const char *id, bool reload)
 {
     const ui_style_desc_t *desc = ui_style_find(id);
 
@@ -195,7 +197,7 @@ bool ui_app_set_style(const char *id)
         return false;
     }
 
-    if(s_desc == desc && s_node != NULL) {
+    if(!reload && s_desc == desc && s_node != NULL) {
         return true;
     }
 
@@ -246,6 +248,7 @@ bool ui_app_set_style(const char *id)
     i18n_sync(true);
 
     if(s_settings_page.root != NULL) {
+        lv_obj_set_pos(s_settings_page.root, desc->settings_pos.x, desc->settings_pos.y);
         lv_obj_move_foreground(s_settings_page.root);
     }
 
@@ -259,6 +262,23 @@ bool ui_app_set_style(const char *id)
 #endif
     return true;
 }
+
+bool ui_app_set_style(const char *id)
+{
+    return load_style(id, false);
+}
+
+#ifdef CARMW_PLATFORM_PC
+bool ui_app_reload_images(void)
+{
+    /* Some widgets own decoded pixels. Recreate them as well as clearing LVGL's cache. */
+    static const char *last_id;
+    if(s_desc) last_id = s_desc->id;
+    if(!last_id || !s_stage) return false;
+    lv_image_cache_drop(NULL);
+    return load_style(last_id, true);
+}
+#endif
 
 /* 在注册表中找到当前样式的序号，切到下一个（末尾回到开头） */
 bool ui_app_next_style(void)
@@ -390,15 +410,15 @@ static void settings_override_units(void)
     /* 温度单位 Qt 只看 SettingsMgr.tempType，不依赖单位帧 */
     s_last_view.state.units.fahrenheit =
         s_settings_store->values.unit_temperature == (uint8_t)CAR_UNIT_IMPERIAL;
-    if(s_last_view.state.units.valid) {
-        s_last_view.state.units.mile =
-            s_settings_store->values.unit_mileage == (uint8_t)CAR_UNIT_IMPERIAL;
-    }
+    /* Local mileage preference also applies before the first MCU units frame. */
+    s_last_view.state.units.mile =
+        s_settings_store->values.unit_mileage == (uint8_t)CAR_UNIT_IMPERIAL;
     /* 油耗/压力保留 0/1/2 原始档位，由消费端按档位换算 */
     s_last_view.state.units.fuel_unit = s_settings_store->values.unit_fuel;
     s_last_view.state.units.pressure_unit = s_settings_store->values.unit_pressure;
     /* 行车信息显示开关同样以设置为准（Qt 直接绑定 SettingsMgr） */
     s_last_view.state.outside_temp_on = s_settings_store->values.out_temperature != 0U;
+    s_last_view.state.digital_speed_on = s_settings_store->values.digital_speed_on != 0U;
     s_last_view.state.gear_on = s_settings_store->values.gear_on != 0U;
     s_last_view.state.avg_fuel_on = s_settings_store->values.avg_fuel_on != 0U;
     /* 常规设置与 ECO 指示同样直接绑定本地设置 */
@@ -438,9 +458,8 @@ static void settings_apply_view(void)
 
     /* ECO 历史页的“当前”白柱跟随实时平均油耗（Qt GlobalData.items.avgfuel） */
     ui_settings_page_set_eco_current(&s_settings_page,
-                                     s_last_view.state.trip.valid
-                                         ? s_last_view.state.trip.avg_fuel_x10
-                                         : 0U);
+                                     s_last_view.has_data && s_last_view.state.trip.valid,
+                                     s_last_view.state.trip.avg_fuel_x10);
 
     /* 驾驶辅助三项只显示 MCU 回读值，设置页不做本地翻转 */
     ui_settings_page_set_driver_assist(
@@ -455,9 +474,7 @@ static void settings_apply_view(void)
     ui_settings_page_set_parking_chassis(
         &s_settings_page, &s_last_view.state.parking_chassis);
     s_settings_page.factory_models = s_last_view.state.car_model;
-    ui_settings_page_set_date(&s_settings_page, &s_last_view.state.clock, &s_mcu_units,
-                              s_last_view.state.sys_setting.valid
-                                  ? s_last_view.state.sys_setting.time_source : 0U);
+    ui_settings_page_set_date(&s_settings_page, &s_last_view.state.clock);
     ui_settings_page_set_speed_warning(
         &s_settings_page, s_last_view.state.speed_warning.valid,
         s_last_view.state.speed_warning.speed_kph);
@@ -481,7 +498,6 @@ void ui_app_apply(const car_state_view_t *view)
         return;
     }
 
-    s_mcu_units = view->state.units;
     s_last_view = *view;
     s_has_view = true;
     settings_override_units();
@@ -501,12 +517,12 @@ void ui_app_apply(const car_state_view_t *view)
 
     i18n_sync(false);
 
-    /* 车速超过门限时 Qt 直接隐藏设置页（settingsPageOpen 不清除） */
+    /* 车速超过门限时  直接隐藏设置页（settingsPageOpen 不清除） */
     settings_sync();
 
-    /* 8 秒无按键：Qt settingTimerOut 触发 reSettings */
+    /* 8 秒无按键： settingTimerOut 触发 reSettings */
     if(s_settings_open &&
-       lv_tick_elaps(s_settings_tick) >= SETTINGS_TIMEOUT_MS) {
+       lv_tick_elaps(s_settings_tick) >= SETTINGS_TIMEOUT_MS) {//当前时间减去打开时间是否为8秒
         ui_app_settings_close();
     }
 }
@@ -519,7 +535,7 @@ void ui_app_handle_key(const ui_key_event_t *evt)
     }
 
     if(s_settings_open) {
-        settings_tick_restart();
+        ui_app_settings_activity();
     }
 
     if(s_settings_open && ui_settings_page_key(&s_settings_page, evt)) {
@@ -571,8 +587,8 @@ bool ui_app_has_data(void)
 
 void ui_app_settings_open(void)
 {
-    if(ui_upgrade_popup_active() || !s_stage) return;
-    if(!s_settings_page.root) {
+    if(ui_upgrade_popup_active() || !s_stage) return; /* 升级弹窗期间禁用 */
+    if(!s_settings_page.root) {      /* 只有第一次为真 */
 #ifdef CARMW_PLATFORM_BOARD
         uint32_t start = lv_tick_get();
 #endif
@@ -582,21 +598,30 @@ void ui_app_settings_open(void)
 #endif
     }
 
-    if(s_has_view) settings_apply_view();
+    if(s_has_view) settings_apply_view();/* :584 把车况灌进页面 */
     s_settings_open = true;
-    settings_tick_restart();
-    /* Qt：打开时从根页重新开始（reSettings 后必然是根页） */
+    ui_app_settings_activity();
+    /* 打开时从根页重新开始（reSettings 后必然是根页） */
     ui_settings_state_init(&s_settings_page.st);
-    /* 调用方已校验车速（Qt：speed < 5），这里不受快照门控影响 */
-    ui_settings_page_set_active(&s_settings_page, true);
+    /* 调用方已校验车速（speed < 5），这里不受快照门控影响 */
+    ui_settings_page_set_active(&s_settings_page, true);//真正显示
 }
 
-/* Qt reSettings：关闭、停表、回到根页并清空选择 */
+/*关闭、停表、回到根页并清空选择 */
 void ui_app_settings_close(void)
 {
     s_settings_open = false;
     ui_settings_state_init(&s_settings_page.st);
     ui_settings_page_set_active(&s_settings_page, false);
+}
+
+void ui_app_boot_logo_error(void)
+{
+    if(!s_settings_open || s_settings_page.st.view != UI_SETTINGS_VIEW_FACTORY_LOGO ||
+       s_settings_page.st.logo_state != UI_LOGO_UPDATING) return;
+    s_settings_page.st.logo_state = UI_LOGO_FAILED;
+    ui_app_settings_activity();
+    ui_settings_page_refresh(&s_settings_page);
 }
 
 /* 设置值变化后刷新显示：设置页 + 用缓存快照重刷样式，让单位/卡片立即生效 */
@@ -620,7 +645,7 @@ void ui_app_settings_refresh(void)
 uint32_t ui_app_center_card_mask(void)
 {
     return (s_settings_store != NULL) ? s_settings_store->values.center_card_mask
-                                      : CAR_SETTINGS_CARD_DEFAULT;
+                                      : CAR_SETTINGS_CARD_DEFAULT;//从保存的设置里取中心卡片哪些是显示
 }
 
 /* 13：子页返回上级；根页没有上级时关闭设置 */
@@ -630,7 +655,7 @@ bool ui_app_settings_back(void)
         return false;
     }
 
-    settings_tick_restart();
+    ui_app_settings_activity();
     if(ui_settings_page_back(&s_settings_page)) {
         return true;
     }
@@ -645,7 +670,7 @@ bool ui_app_settings_dismiss_readonly(void)
        !ui_settings_page_dismiss_readonly(&s_settings_page)) {
         return false;
     }
-    settings_tick_restart();
+    ui_app_settings_activity();
     return true;
 }
 
@@ -656,7 +681,7 @@ void ui_app_settings_next_or_back(void)
         return;
     }
 
-    settings_tick_restart();
+    ui_app_settings_activity();
     ui_settings_page_next_or_back(&s_settings_page);
 }
 

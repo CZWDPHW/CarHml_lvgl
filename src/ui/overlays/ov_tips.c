@@ -40,16 +40,16 @@
 #define GEN_TEXT_Y    101
 #define GEN_BOTTOM_Y  248
 
-/* 0x03 弹窗没有 duration_s 时的默认显示时长，等价 Qt 的 2000ms */
-#define POPUP_DEFAULT_MS 2000U
+/* 0x03 弹窗没有 duration_s 时的默认显示时长，等价的1000ms */
+#define POPUP_DEFAULT_MS 1000U
 /* 相同内容的 0x03 帧间隔超过该值才视为一次新事件，避免连续帧反复重播 */
 #define POPUP_FRAME_GAP_MS 1000U
-/* Qt showBriefly 未传 durationS，因此所有 0x1C 警告都按默认 2s 播放 */
-#define WARN_EVENT_MS 2000U
-/* Qt main.qml onMessageNotify：msgId 32 仅在 SettingsMgr.show4h 时显示 */
+/* 未传 durationS，因此所有 0x1C 警告都按默认 1s 播放 */
+#define WARN_EVENT_MS 3000U
+/* 32 仅在 SettingsMgr.show4h 时显示 */
 #define TIP_ID_SHOW_4H 32U
 
-/* Qt 的辅助提示行：Text 24px 粗体 #FF4444 居中，位于正文区下方 */
+/* 辅助提示行：Text 24px 粗体 #FF4444 居中，位于正文区下方 */
 #define GEN_AUX_Y 209
 
 typedef struct {
@@ -59,35 +59,15 @@ typedef struct {
 
 /* 图标映射与GeneralTipsWindow 的 switch 一致，未列出的 id 用默认红三角 */
 static const tip_icon_t s_icons[] = {
-    {1U,  UI_IMG("WarnIcon/tips/icon_1.png")},
-    {2U,  UI_IMG("WarnIcon/tips/icon_2.png")},
-    {3U,  UI_IMG("WarnIcon/tips/icon_3.png")},
-    {4U,  UI_IMG("WarnIcon/tips/icon_4.png")},
-    {5U,  UI_IMG("WarnIcon/tips/icon_5.png")},
-    {7U,  UI_IMG("WarnIcon/tips/icon_2.png")},
-    {8U,  UI_IMG("WarnIcon/tips/icon_2.png")},
-    {9U,  UI_IMG("WarnIcon/tips/icon_9.png")},
-    {10U, UI_IMG("WarnIcon/tips/icon_2.png")},
-    {12U, UI_IMG("WarnIcon/tips/icon_4.png")},
-    {13U, UI_IMG("WarnIcon/tips/icon_13.png")},
-    {14U, UI_IMG("WarnIcon/tips/icon_13.png")},
-    {15U, UI_IMG("WarnIcon/tips/icon_15.png")},
-    {16U, UI_IMG("WarnIcon/tips/icon_15.png")},
-    {17U, UI_IMG("WarnIcon/tips/icon_15.png")},
-    {18U, UI_IMG("WarnIcon/tips/icon_15.png")},
-    {19U, UI_IMG("WarnIcon/tips/icon_15.png")},
-    {20U, UI_IMG("WarnIcon/tips/icon_15.png")},
-    {21U, UI_IMG("WarnIcon/tips/icon_15.png")},
-    {22U, UI_IMG("WarnIcon/tips/icon_15.png")},
-    {23U, UI_IMG("WarnIcon/tips/icon_23.png")},
-    {24U, UI_IMG("WarnIcon/tips/icon_24.png")},
-    {25U, UI_IMG("WarnIcon/tips/icon_25.png")},
-    {26U, UI_IMG("WarnIcon/tips/icon_26.png")},
-    {27U, UI_IMG("WarnIcon/tips/icon_27.png")},
-    {28U, UI_IMG("WarnIcon/tips/icon_28.png")},
-    {29U, UI_IMG("WarnIcon/tips/icon_29.png")},
-    {30U, UI_IMG("WarnIcon/tips/icon_3.png")},
-    {39U, UI_IMG("WarnIcon/tips/icon_39.png")},
+    {1U,  UI_IMG("WarnIcon/tips/1.png")},
+    {2U,  UI_IMG("WarnIcon/tips/5.png")},
+    {3U,  UI_IMG("WarnIcon/tips/5.png")},
+    {4U,  UI_IMG("WarnIcon/tips/1.png")},
+    {5U,  UI_IMG("WarnIcon/tips/5.png")},
+    {6U,  UI_IMG("WarnIcon/tips/5.png")},
+    {7U,  UI_IMG("WarnIcon/tips/5.png")},
+    {8U,  UI_IMG("WarnIcon/tips/5.png")},
+    {9U,  UI_IMG("WarnIcon/tips/5.png")},
 };
 
 typedef struct {
@@ -95,60 +75,60 @@ typedef struct {
     const char *text;
 } tip_text_t;
 
-/* 文案与 Qt GeneralTipsWindow 的 switch 一致，中文按项目约定改英文 */
+/* 中文按项目约定改英文 */
 static const tip_text_t s_texts[] = {
-    {1U,  "Headlamp system fault"},
-    {2U,  "Key system fault"},
-    {3U,  "Battery low, please charge"},
-    {4U,  "Press brake and start button"},
-    {5U,  "Only start button left"},
-    {6U,  "ACC: turn wheel and press start"},
-    {7U,  "Key not detected"},
-    {8U,  "Key system fault"},
-    {9U,  "Key registration complete"},
-    {10U, "Key ID mismatch"},
-    {11U, "Chassis control system fault"},
-    {12U, "Press brake pedal to operate switch"},
-    {13U, "Caution: steep slope"},
-    {14U, "Steep slope, press brake to operate"},
-    {15U, "Rear left tire leaking"},
-    {16U, "Rear right tire leaking"},
-    {17U, "Front left tire leaking"},
-    {18U, "Front right tire leaking"},
-    {19U, "Rear left tire low, inflate"},
-    {20U, "Rear right tire low, inflate"},
-    {21U, "Front left tire low, inflate"},
-    {22U, "Front right tire low, inflate"},
-    {23U, "Low fuel"},
-    {27U, "Start"},
-    {28U, "Start-stop system fault"},
-    {29U, "Off"},
-    {30U, "Battery shutting down, power save"},
-    {31U, "Key battery low"},
-    {32U, "System off, shift to reverse"},
-    {33U, "4WD fault"},
-    {34U, "Lane blind spot fault"},
-    {35U, "Please shift to P"},
-    {36U, "Please turn off ignition"},
-    {37U, "Move key near start button"},
-    {38U, "Press brake and START to drive"},
-    {39U, "Unavailable, select driver assist"},
-    {41U, "Release parking system"},
-    {42U, "Tire burst"},
-    {43U, "TPMS fault, see user manual"},
-    {44U, "Unavailable, clean rear camera"},
-    {45U, "BCI unavailable, throttle temp high"},
-    {46U, "DCA unavailable, throttle temp high"},
-    {47U, "BCI unavailable, side radar blocked"},
-    {48U, "BSW unavailable, side radar blocked"},
-    {49U, "BSI unavailable, side radar blocked"},
-    {50U, "BSI unavailable, cabin temp high"},
-    {51U, "LDW unavailable, cabin temp high"},
-    {52U, "LDP unavailable, cabin temp high"},
-    {53U, "Release parking brake"},
-    {54U, "Tire burst"},
-    {55U, "Tire burst"},
-    {56U, "Tire burst"},
+    {1U,  "TRC OFF"},
+    {2U,  "Transmission oil temperature is too high"},
+    {3U,  "Check the cruise control system"},
+    {4U,  "Power on"},
+    {5U,  " "},
+    {6U,  " "},
+    {7U,  " "},
+    {8U,  " "},
+    {9U,  " "},
+    {10U, " "},
+    {11U, " "},
+    {12U, " "},
+    {13U, " "},
+    {14U, " "},
+    {15U, " "},
+    {16U, ""},
+    {17U, ""},
+    {18U, ""},
+    {19U, ""},
+    {20U, ""},
+    {21U, ""},
+    {22U, ""},
+    {23U, ""},
+    {27U, ""},
+    {28U, ""},
+    {29U, ""},
+    {30U, ""},
+    {31U, ""},
+    {32U, ""},
+    {33U, ""},
+    {34U, ""},
+    {35U, ""},
+    {36U, ""},
+    {37U, ""},
+    {38U, ""},
+    {39U, ""},
+    {41U, ""},
+    {42U, ""},
+    {43U, ""},
+    {44U, ""},
+    {45U, ""},
+    {46U, ""},
+    {47U, ""},
+    {48U, ""},
+    {49U, ""},
+    {50U, ""},
+    {51U, ""},
+    {52U, ""},
+    {53U, ""},
+    {54U, ""},
+    {55U, ""},
+    {56U, ""},
 };
 
 static lv_obj_t *tips_box(lv_obj_t *parent, int32_t x, int32_t y,
@@ -193,7 +173,7 @@ static const char *tip_icon_path(uint32_t id)
         }
     }
 
-    return UI_IMG("WarnIcon/tips/icon_1.png");
+    return UI_IMG("WarnIcon/tips/5.png");
 }
 
 static const char *tip_text(uint32_t id)
@@ -208,7 +188,6 @@ static const char *tip_text(uint32_t id)
 
     return "";
 }
-
 static void set_visible(lv_obj_t *obj, uint8_t on)
 {
     if(on != 0U) {
@@ -219,46 +198,65 @@ static void set_visible(lv_obj_t *obj, uint8_t on)
     }
 }
 
-/* 通用提示面板的显示内容：标题、图标、正文，与 Qt 的 showid 分支一致 */
+/* 通用提示面板的显示内容：标题、图标、正文 */
 static void general_set_id(ov_tips_t *ov, uint32_t id)
 {
     static const char *const s_title_normal = "WARNING";
-    static const char *const s_title_park = "PARK/START";
+    // static const char *const s_title_park = "PARK/START";
     const char *text = tip_text(id);
     const char *title;
     int32_t need;
     int32_t row_x;
 
-    if(id == 27U || id == 28U || id == 29U) {
-        title = s_title_park;
-    }
-    else {
+    // if(id == 27U || id == 28U || id == 29U) {
+    //     title = s_title_park;
+    // }
+    // else {
         title = s_title_normal;
-    }
+    // }
 
     lv_label_set_text(ov->gen_title, title);
+    /* 标题图标：id 10 用另一种红色警告图标，其余用默认 */
+    lv_image_set_src(ov->gen_title_icon,
+                     id == 10U ? UI_IMG("WarnIcon/tips/red_warning1_28.png")
+                               : UI_IMG("WarnIcon/tips/red_warning_28.png"));
     lv_image_set_src(ov->gen_icon, tip_icon_path(id));
     lv_label_set_text(ov->gen_text, text);
 
-    /* Qt main.qml：24/25/26 隐藏正文并显示红色"故障"（改英文 FAULT） */
-    if(id == 24U || id == 25U || id == 26U) {
-        set_visible(ov->gen_text, 0U);
-        set_visible(ov->gen_aux, 1U);
-    }
-    else {
+    /* 24/25/26 隐藏正文并显示红色"故障"（改英文 FAULT） */
+    // if(id == 24U || id == 25U || id == 26U) {
+    //     set_visible(ov->gen_text, 0U);
+    //     set_visible(ov->gen_aux, 1U);
+    // }
+    // else {
         set_visible(ov->gen_text, 1U);
         set_visible(ov->gen_aux, 0U);
-    }
+    // }
 
-    /* 标题行按 Qt 的 RowLayout 居中：28px 图标 + 8px 间距 + 22px 文本 */
+    /* 标题行居中：28px 图标 + 8px 间距 + 22px 文本 */
     lv_obj_update_layout(ov->gen_title);
     need = 28 + 8 + lv_obj_get_width(ov->gen_title);
     row_x = GEN_PAD + (GEN_W - GEN_PAD * 2 - need) / 2;
     lv_obj_set_pos(ov->gen_title_icon, row_x, GEN_TITLE_Y);
     lv_obj_set_pos(ov->gen_title, row_x + 36, GEN_TITLE_Y + 2);
 
-    /* Qt 中 id 39 的图标居中偏左（x=48），其余 x=80 */
-    lv_obj_set_pos(ov->gen_icon, (id == 39U) ? 48 : 80, GEN_MID_Y + GEN_ICON_Y);
+    /*
+     * 图标按实际像素尺寸布局：水平居中；高度超过 64px 的图标（13/14 用的
+     * icon_5.png 为 80×89）整体上移相同差值，避免底边压到正文。
+     */
+    {
+        int32_t icon_w;
+        int32_t icon_h;
+        int32_t icon_y = GEN_MID_Y + GEN_ICON_Y;
+
+        lv_obj_update_layout(ov->gen_icon);
+        icon_w = lv_obj_get_width(ov->gen_icon);
+        icon_h = lv_obj_get_height(ov->gen_icon);
+        if(icon_h > 64) {
+            icon_y -= icon_h - 64;
+        }
+        lv_obj_set_pos(ov->gen_icon, (GEN_W - icon_w) / 2, icon_y);
+    }
 }
 
 bool ov_tips_create(ov_tips_t *ov, lv_obj_t *parent)
@@ -371,13 +369,13 @@ bool ov_tips_create(ov_tips_t *ov, lv_obj_t *parent)
     lv_obj_set_style_text_align(ov->gen_aux, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_add_flag(ov->gen_aux, LV_OBJ_FLAG_HIDDEN);
 
-    {
-        lv_obj_t *bottom = tips_label(ov->general, "SEE USER MANUAL",
-                                      UI_TEXT(14), TIPS_GRAY);
-        lv_obj_set_width(bottom, GEN_W - GEN_PAD * 2);
-        lv_obj_set_pos(bottom, GEN_PAD, GEN_BOTTOM_Y);
-        lv_obj_set_style_text_align(bottom, LV_TEXT_ALIGN_CENTER, 0);
-    }
+    // {
+    //     lv_obj_t *bottom = tips_label(ov->general, "SEE USER MANUAL",
+    //                                   UI_TEXT(14), TIPS_GRAY);
+    //     lv_obj_set_width(bottom, GEN_W - GEN_PAD * 2);
+    //     lv_obj_set_pos(bottom, GEN_PAD, GEN_BOTTOM_Y);
+    //     lv_obj_set_style_text_align(bottom, LV_TEXT_ALIGN_CENTER, 0);
+    // }
 
     lv_obj_add_flag(ov->fuel_banner, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(ov->gear_banner, LV_OBJ_FLAG_HIDDEN);
@@ -401,7 +399,7 @@ static void queue_push(ov_tips_t *ov, uint16_t id, uint32_t duration_ms)
 {
     uint8_t slot;
 
-    /* Qt 的 msgQueue 无上界且不去重；这里取有界实现，满时挤掉最旧一条 */
+    /*这里取有界实现，满时挤掉最旧一条 */
     if(ov->queue_count >= OV_TIPS_QUEUE_MAX) {
         ov->queue_head = (uint8_t)((ov->queue_head + 1U) % OV_TIPS_QUEUE_MAX);
         ov->queue_count = (uint8_t)(ov->queue_count - 1U);
@@ -426,14 +424,14 @@ static bool queue_pop(ov_tips_t *ov, ov_tips_item_t *out)
     return true;
 }
 
-/* Qt：id 32（四驱不可用）受 SettingsMgr.show4h 门控，其余提示不受影响 */
+/*id 32（四驱不可用）受 SettingsMgr.show4h 门控，其余提示不受影响 */
 static bool tip_allowed(const car_state_t *state, uint16_t id)
 {
     return !(id == TIP_ID_SHOW_4H && !state->show_4h);
 }
 
 /*
- * 把快照里尚未消费的 0x1C 事件追加进播放队列。
+ * 把快照里尚未消费的 0x40 事件追加进播放队列。
  * 首次 apply 只记录进度，不重放界面创建前已经发生的事件；
  * 之后按 seq 升序补上同一刷新周期内到达的所有事件，不丢中间条。
  */
@@ -444,7 +442,7 @@ static void consume_warn_events(ov_tips_t *ov, const car_state_t *state)
 
     if(!ov->warn_seen_init) {
         ov->warn_seen_init = true;
-        ov->warn_seen_seq = queue->seq;
+        ov->warn_seen_seq = queue->seq;//将已经发生的事件标记为已消费，避免界面创建前的事件重播
         return;
     }
 
@@ -455,7 +453,7 @@ static void consume_warn_events(ov_tips_t *ov, const car_state_t *state)
         if(ev->seq > ov->warn_seen_seq) {
             /* 设置门控丢弃时仍推进进度，避免后续 apply 重复判定 */
             if(tip_allowed(state, ev->text_id)) {
-                /* Qt 的 showBriefly 没有传 durationS，警告统一按默认 2s 播放 */
+                /* showBriefly 没有传 durationS，警告统一按默认 2s 播放 */
                 queue_push(ov, ev->text_id, WARN_EVENT_MS);
             }
             ov->warn_seen_seq = ev->seq;
@@ -476,11 +474,11 @@ void ov_tips_apply(ov_tips_t *ov, const car_state_t *state, bool door_active)
 
     now = lv_tick_get();
 
-    /* 燃油低横幅：Qt 的 fuelStateIcon === 2 */
+    /* 燃油低横幅：fuelStateIcon === 2 */
     fuel_low = (state->fuel.valid && state->fuel.icon_state == 2U) ? 1U : 0U;
     set_visible(ov->fuel_banner, fuel_low);
 
-    /* P 挡提示：车门覆盖层打开且档位不在 P（Qt 的 doorPageOpen && geartext[0] !== "P"） */
+    /* P 挡提示：车门覆盖层打开且档位不在 P（orPageOpen && geartext[0] !== "P"） */
     gear_show = 0U;
     if(door_active && state->gear.valid &&
        state->gear.text[0] != 'P' && state->gear.text[0] != 'p') {
@@ -489,8 +487,8 @@ void ov_tips_apply(ov_tips_t *ov, const car_state_t *state, bool door_active)
     set_visible(ov->gear_banner, gear_show);
 
     /*
-     * 两条入口都进同一条 FIFO 队列。同一份快照无法还原 0x1C 与 0x03 的真实
-     * 到达先后，统一先补 0x1C 事件、再判定 0x03 新帧。
+     * 两条入口都进同一条 FIFO 队列。同一份快照无法还原 0x40 与 0x03 的真实
+     * 到达先后，统一先补 0x40 事件、再判定 0x03 新帧。
      */
     consume_warn_events(ov, state);
 

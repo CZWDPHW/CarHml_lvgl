@@ -68,6 +68,7 @@ bool rotate_forester1_create(rotate_forester1_t *rotate, lv_obj_t *parent,
     ui_dial_create(&rotate->dial, parent, x, y, ROTATE_F1_SIZE,
                    "SubaruForester/rotate1_bg.png", &s_needle,
                    NEEDLE_X, NEEDLE_Y, NEEDLE_PIVOT_X, NEEDLE_PIVOT_Y, 1800);
+    ui_forester_band_init(&rotate->dial.band, lv_obj_get_child(rotate->dial.root, 0), false);
 
     ui_dial_add_text(&rotate->dial, "x1000/min", 270, 350, UI_TEXT(20));
 

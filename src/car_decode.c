@@ -110,9 +110,6 @@ bool car_decode_speed_rpm(const uint8_t *data, uint16_t len, car_state_t *state)
     }
 
     uint16_t rpm = rd_u16(data + 2);
-    if(rpm > 10000U) {
-        return false; /* 发动机转速不可能超过 10000，判为无效帧 */
-    }
 
     uint16_t speed = rd_u16(data);
     if(speed > 500U) {
@@ -120,7 +117,10 @@ bool car_decode_speed_rpm(const uint8_t *data, uint16_t len, car_state_t *state)
     }
 
     state->speed_rpm.speed_kph = speed;
-    state->speed_rpm.engine_rpm = rpm;
+    /* 转速越界时保留上次读数，车速仍按本帧更新。 */
+    if(rpm <= 10000U) {
+        state->speed_rpm.engine_rpm = rpm;
+    }
     state->speed_rpm.valid = true;
     return true;
 }
@@ -418,13 +418,13 @@ bool car_decode_high_func(const uint8_t *data, uint16_t len, car_state_t *state)
     }
     else if(data[0] == 0x86U) {
         /*
-         * Qt advance_parse.cpp HighFuncHandle / QashqaiSet：
+         *  HighFuncHandle / QashqaiSet：
          *   len < 2 -> 忽略；
          *   len == 3 且 data[2] == 0 -> 压缩 ack，index = data[1] & 0x3F，
          *   status = (data[1] >> 6) & 0x03，index 1~31；
          *   len == 3 且 data[1] == 0 -> 扩展 ack，control 1 = 灯光关闭延时（32），
          *   control 2 = 点灯灵敏度（33）；
-         *   len == 3 且两字节均非 0 -> 忽略（Qt 不解析）；
+         *   len == 3 且两字节均非 0 -> 忽略；
          *   len == 2 或 len >= 4 -> D1~D7 全量位图，按帧长逐字节渐进更新。
          */
         if(len < 2U) {
@@ -661,14 +661,24 @@ bool car_decode_high_func(const uint8_t *data, uint16_t len, car_state_t *state)
             }
         }
     }
-    else if(data[0] == 0x1CU && len >= 4) {
-        /* Qt advance_parse case 0x1C：textID = data[1..2] 大端，0xFFFF 表示 0 */
-        uint16_t text_id = (uint16_t)(((uint16_t)data[1] << 8) | data[2]);
+    else if(data[0] == 0x40U && len >= 2) {
+        /*
+         *  case 0x40：data[0] 为子命令，data[1..] 为告警位图。
+         *  每字节 8 位、LSB 优先，id 从 1 起逐位递增，置位即产生一条提示事件。
+         */
+        uint16_t warn_id = 1U;
+        uint16_t i;
 
-        if(text_id == 0xFFFFU) {
-            text_id = 0U;
+        for(i = 1U; i < len; ++i) {
+            uint8_t j;
+
+            for(j = 0U; j < 8U; ++j) {
+                if((data[i] & (uint8_t)(1U << j)) != 0U) {
+                    car_state_warn_event_push(state, warn_id);
+                }
+                warn_id++;
+            }
         }
-        car_state_warn_event_push(state, text_id);
     }
 
     state->high_func.valid = true;

@@ -315,12 +315,17 @@ static void apply_label(lv_obj_t *label)
         return;
     }
 
-    if(!saved->translated_shown && strcmp(text, saved->original) == 0) {
+    /* Only undo a translation still displayed by this label. Instruments can
+     * already have supplied a new reading or unit since the last refresh. */
+    if(saved->translated_shown && strcmp(text, saved->translated) == 0) {
+        lv_label_set_text(label, saved->original);
+    } else if(strcmp(text, saved->original) != 0) {
+        snprintf(saved->original, sizeof(saved->original), "%s", text);
+    } else if(!saved->translated_shown) {
         return;
     }
-
-    lv_label_set_text(label, saved->original);
-    lv_obj_set_style_text_font(label, saved->font, 0);
+    if(lv_obj_get_style_text_font(label, 0) != saved->font)
+        lv_obj_set_style_text_font(label, saved->font, 0);
     snprintf(saved->translated, sizeof(saved->translated), "%s",
              saved->original);
     saved->translated_shown = false;

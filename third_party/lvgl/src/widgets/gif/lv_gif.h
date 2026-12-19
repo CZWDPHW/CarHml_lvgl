@@ -76,6 +76,12 @@ void lv_gif_pause(lv_obj_t * obj);
  */
 void lv_gif_resume(lv_obj_t * obj);
 
+/** Decode the next frame of a paused GIF, sending LV_EVENT_READY at the end. */
+void lv_gif_next_frame(lv_obj_t * obj);
+
+/** Get the display duration of the current decoded frame in milliseconds. */
+uint32_t lv_gif_get_frame_delay(lv_obj_t * obj);
+
 /**
  * Checks if the GIF was loaded correctly.
  * @param obj pointer to a gif obj

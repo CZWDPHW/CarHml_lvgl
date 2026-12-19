@@ -1,5 +1,6 @@
 #include "test_util.h"
 
+#include "ui/ui_common.h"
 #include "ui/ComControl/ui_turn_signal.h"
 #include "ui/ui_app.h"
 
@@ -105,16 +106,16 @@ static void check_page(bool left, bool right)
     CHECK(page != NULL);
     if(page == NULL) return;
     lv_obj_update_layout(page);
-    arrows[0] = child_at(page, 660, 98);
-    arrows[1] = child_at(page, 1206, 98);
+    arrows[0] = child_at(page, 572, 12);
+    arrows[1] = child_at(page, 1294, 12);
     stack = child_at(page, 553, 140);
     CHECK(stack != NULL);
     if(stack == NULL) return;
-    car = child_at(stack, 87, 95);
+    car = lv_obj_get_child(stack, 0);
     CHECK(car != NULL);
     if(car == NULL) return;
-    lamps[0] = image_with_path(car, "navigation/cropped/Deng_02.png");
-    lamps[1] = image_with_path(car, "navigation/cropped/Deng_03.png");
+    lamps[0] = image_with_path(car, "VioletTwin/turn-left.png");
+    lamps[1] = image_with_path(car, "VioletTwin/turn-right.png");
     for(unsigned i = 0; i < 2U; ++i) {
         CHECK(arrows[i] != NULL && lamps[i] != NULL);
         if(arrows[i] == NULL || lamps[i] == NULL) continue;
@@ -144,7 +145,7 @@ static void test_page(void)
     uint32_t idle_timers = count_timers();
 
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     timers = count_timers();
     step(&view, 1000, false, false); /* 尚无数据 */
     view.has_data = true;
@@ -219,7 +220,7 @@ static void test_page(void)
         CHECK(ui_app_set_style("general1"));
         lv_tick_inc(750);
         (void)lv_timer_handler();
-        CHECK(ui_app_set_style("forester1"));
+        CHECK(ui_app_set_style("violet_twin"));
         check_page(true, true); /* 重建后补发有效快照，从共同亮相位开始 */
         CHECK(count_timers() == timers);
     }
@@ -228,7 +229,7 @@ static void test_page(void)
     (void)lv_timer_handler();
     CHECK(count_timers() == idle_timers);
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     check_page(false, false);
     step(&view, 0, true, true);
     ui_app_deinit();
@@ -253,10 +254,16 @@ static void test_blink_redraw(lv_display_t *display)
     lv_display_set_buffers(display, buffer, NULL, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, count_flush);
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     ui_app_apply(&view);
     lv_refr_now(display);
 
+    /* Finish the entry sweep before measuring turn-signal invalidation. */
+    for(unsigned leg = 0; leg < 2; ++leg) {
+        lv_tick_inc(800);
+        lv_anim_refr_now();
+        lv_refr_now(display);
+    }
     view.state.turn.left = true;
     view.state.turn.right = true;
     for(unsigned edge = 0; edge < 4; ++edge) {
@@ -277,7 +284,7 @@ static void test_blink_redraw(lv_display_t *display)
 
 int main(void)
 {
-    lv_init();
+    ui_lv_init();
     lv_display_t *display = lv_display_create(1920, 720);
     if(display == NULL) return 1;
     test_blink_redraw(display);

@@ -51,6 +51,7 @@ typedef struct {
     /* PC 演示可选项：注入互联状态 */
     void (*on_demo_connect)(ui_node_t *self, uint8_t state,
                             const char *mode_text, const char *bt_name);
+    bool has_digital_speed_setting; /* The driving-info menu can toggle the numeric readout. */
 } ui_node_vtbl_t;
 
 struct ui_node {

@@ -22,9 +22,9 @@ typedef struct {
     lv_obj_t *root;
     lv_obj_t *value[4];        /* FL FR RL RR，24 号字体 */
     lv_obj_t *unit[4];         /* 单位，18 号字体 */
-        lv_obj_t *img_car;         /* 车体底图 396×386 */
+    lv_obj_t *img_car;         /* 车体底图 396×386 */
     lv_obj_t *img_warn[4];     /* 左前/右前/左后/右后 异常高亮，状态 > 1 时显示 */
-    uint8_t last_state[4];     /* 上次的高亮开关，用于跳过刷新 */
+    const char *last_highlight[4]; /* 当前轮位高亮图的路径，隐藏时为 NULL */
     uint16_t last_kpa[4];      /* 上次显示的原始 kPa，用于跳过刷新 */
     uint16_t last_unit;        /* 上次的单位，0xFF 表示未初始化 */
 } tire_card_t;

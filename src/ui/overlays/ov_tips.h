@@ -16,7 +16,7 @@
  *
  * 已实现：
  *   - Qt 的 id 32 受 SettingsMgr.show4h 门控（对应 state->show_4h），
- *     0x1C 事件与 0x03 弹窗两条入口都会丢弃被门控的 id。
+ *     0x40 事件与 0x03 弹窗两条入口都会丢弃被门控的 id。
  *   - Qt `visible: !settingsPageOpen && !ismedia`：通过 ov_tips_set_obstructed()
  *     只隐藏通用提示面板，燃油低横幅与 P 挡提示条不受影响。
  */
@@ -34,8 +34,8 @@
 extern "C" {
 #endif
 
-/* 播放队列容量。Qt 的 msgQueue 无上界，这里取有界值，满时挤掉最旧一条。 */
-#define OV_TIPS_QUEUE_MAX 4U
+/* 播放队列容量。这里取有界值，满时挤掉最旧一条。 */
+#define OV_TIPS_QUEUE_MAX 6U
 
 typedef struct {
     uint16_t id;
@@ -51,15 +51,15 @@ typedef struct {
     lv_obj_t *gen_title;     /* 通用提示标题文本 */
     lv_obj_t *gen_icon;      /* 通用提示中部图标 */
     lv_obj_t *gen_text;      /* 通用提示正文 */
-    lv_obj_t *gen_aux;       /* 正文隐藏时的红色 "FAULT"（Qt 的 textshow=false） */
+    lv_obj_t *gen_aux;       /* 正文隐藏时的红色 "FAULT" */
 
     /* 0x03 弹窗的新事件判定，沿用既有约定 */
     uint32_t popup_sig;      /* 已处理的弹窗内容签名 */
     uint32_t popup_frame_tick; /* 最近一次收到 0x03 帧的时间 */
 
-    /* 0x1C 事件消费进度：只处理 seq > warn_seen_seq 的事件 */
-    bool warn_seen_init;
-    uint32_t warn_seen_seq;
+    /* 0x40 事件消费进度：只处理 seq > warn_seen_seq 的事件 */
+    bool warn_seen_init;// 0x40 事件消费进度初始化
+    uint32_t warn_seen_seq;// 已处理的 0x40 事件 seq
 
     /* 播放队列与当前条目 */
     ov_tips_item_t queue[OV_TIPS_QUEUE_MAX];
@@ -76,7 +76,7 @@ bool ov_tips_create(ov_tips_t *ov, lv_obj_t *parent);
 void ov_tips_apply(ov_tips_t *ov, const car_state_t *state, bool door_active);
 
 /*
- * 遮挡通用提示面板：Qt 的 Item 可见性为 `!settingsPageOpen && !ismedia`。
+ * 遮挡通用提示面板： Item 可见性为 `!settingsPageOpen && !ismedia`。
  * 遮挡期间播放队列与计时照常推进，解除遮挡后继续显示当前条目。
  */
 void ov_tips_set_obstructed(ov_tips_t *ov, bool obstructed);

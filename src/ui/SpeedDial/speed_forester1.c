@@ -118,6 +118,7 @@ bool speed_forester1_create(speed_forester1_t *speed, lv_obj_t *parent,
     ui_dial_create(&speed->dial, parent, x, y, SPEED_F1_SIZE,
                    "SubaruForester/speed_bg1.png", &s_needle,
                    NEEDLE_X, NEEDLE_Y, NEEDLE_PIVOT_X, NEEDLE_PIVOT_Y, -1950);
+    ui_forester_band_init(&speed->dial.band, lv_obj_get_child(speed->dial.root, 0), true);
 
     speed->unit = ui_dial_add_text(&speed->dial, "km/h", 290, 350, UI_TEXT(20));
     ui_dial_add_labels(&speed->dial, s_labels, SPEED_F1_LABEL_COUNT, UI_KONEXY(24),

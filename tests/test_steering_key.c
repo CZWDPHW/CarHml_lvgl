@@ -18,6 +18,7 @@
 #include "carmw/car_port_memory.h"
 #include "carmw/car_protocol.h"
 #include "carmw/car_state.h"
+#include "ui/ui_common.h"
 #include "ui/car_ui_key.h"
 #include "ui/ui_app.h"
 #include "ui/ui_node.h"
@@ -184,7 +185,7 @@ static void setup_forester(void)
     car_settings_reset(&s_settings);
     car_settings_set_notify(&s_settings, settings_changed, NULL);
     ui_app_settings_set_settings(&s_settings);
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     ui_app_apply(&view);
 
     s_page = ui_app_current_root();
@@ -231,21 +232,21 @@ static void test_short_key_cycle(void)
         teardown_forester();
         return;
     }
-    CHECK(lv_obj_get_child_count(s_stack) == 10U);
-    CHECK(visible_card_index(s_stack) == 0);
+    CHECK(lv_obj_get_child_count(s_stack) == CAR_SETTINGS_CARD_COUNT);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_NAV);
 
-    /* 默认 mask 0x3FD：4X4-I（栈下标 2）隐藏，下移直接到行程（栈下标 1） */
+    /* 默认从导航依次切换到胎压、短期记忆。 */
     push_key(20U, 1U); /* 下 */
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
-    CHECK(visible_card_index(s_stack) == 1);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_TIRE);
 
     push_key(22U, 1U); /* 右 */
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
-    CHECK(visible_card_index(s_stack) == 3);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_SHORT_TERM);
 
     push_key(19U, 1U); /* 上 */
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
-    CHECK(visible_card_index(s_stack) == 1);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_TIRE);
 
     push_key(21U, 1U); /* 左 */
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
@@ -253,7 +254,7 @@ static void test_short_key_cycle(void)
 
     push_key(21U, 1U); /* 首尾循环 */
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
-    CHECK(visible_card_index(s_stack) == 9);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_CONNECT);
 
     push_key(20U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
@@ -363,7 +364,7 @@ static void test_settings_navigation(void)
     push_key(31U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
     CHECK(!ctx.style_switch);
-    CHECK(strcmp(ui_app_current_style()->id, "forester1") == 0);
+    CHECK(strcmp(ui_app_current_style()->id, "violet_twin") == 0);
 
     teardown_forester();
 }
@@ -426,9 +427,11 @@ static void test_settings_write(void)
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
     CHECK(s_settings.values.unit_temperature == CAR_UNIT_IMPERIAL);
 
-    /* 下移到“确定”，OK 回到我的座驾 */
-    push_key(20U, 1U);
-    CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
+    /* 从温度经过油耗和压力两行，下移到“确定”再返回我的座驾。 */
+    for(unsigned i = 0; i < 3; ++i) {
+        push_key(20U, 1U);
+        CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
+    }
     push_key(23U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
     CHECK(s_settings.values.unit_mileage == CAR_UNIT_METRIC);
@@ -440,15 +443,16 @@ static void test_settings_write(void)
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
     CHECK(s_settings.values.center_card_mask == CAR_SETTINGS_CARD_DEFAULT);
 
-    /* OK 取消 NAV，再下移勾选 4X4-I：按位翻转 */
+    /* 依次取消导航和胎压，检查对应的设置位。 */
     push_key(23U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
-    CHECK(s_settings.values.center_card_mask == UINT32_C(0x3FC));
+    uint32_t mask = CAR_SETTINGS_CARD_DEFAULT & ~(UINT32_C(1) << CAR_CARD_NAV);
+    CHECK(s_settings.values.center_card_mask == mask);
     push_key(20U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
     push_key(23U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
-    CHECK(s_settings.values.center_card_mask == UINT32_C(0x3FE));
+    CHECK(s_settings.values.center_card_mask == (mask & ~(UINT32_C(1) << CAR_CARD_TIRE)));
 
     /* 设置值有变化 -> dirty，等 ACC 关闭统一落盘 */
     CHECK(car_settings_dirty(&s_settings));
@@ -687,7 +691,7 @@ static void test_held_repeat(void)
         push_key(20U, 1U);
         CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
     }
-    CHECK(visible_card_index(s_stack) == 4);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_FUEL);
 
     teardown_forester();
 }
@@ -715,7 +719,10 @@ static void test_style_switch_key(void)
     CHECK(strcmp(ui_app_current_style()->id, "general12") == 0);
     push_key(31U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
-    CHECK(strcmp(ui_app_current_style()->id, "forester1") == 0);
+    CHECK(strcmp(ui_app_current_style()->id, "general13") == 0);
+    push_key(31U, 1U);
+    CHECK(car_ui_key_dispatch(&s_link, &ctx) == 1U);
+    CHECK(strcmp(ui_app_current_style()->id, "violet_twin") == 0);
 
     teardown_forester();
 }
@@ -783,20 +790,24 @@ static void test_style_options_per_vehicle(void)
 {
     setup_forester();
 
-    CHECK(ui_app_style_option_count() == 2U);
+    CHECK(ui_app_style_option_count() == 3U);
     CHECK(ui_app_style_option_at(0U) != NULL);
-    CHECK(strcmp(ui_app_style_option_at(0U)->id, "forester1") == 0);
+    CHECK(strcmp(ui_app_style_option_at(0U)->id, "violet_twin") == 0);
     CHECK(strcmp(ui_app_style_option_at(1U)->id, "general12") == 0);
-    CHECK(ui_style_vehicle_count("subaru_forester") == 2U);
+    CHECK(ui_style_vehicle_count("subaru_forester") == 3U);
     CHECK(ui_style_vehicle_count("public_ui") == 1U);
     CHECK(ui_style_default() != NULL);
-    CHECK(strcmp(ui_style_default()->id, "forester1") == 0);
-    CHECK(ui_app_style_option_at(2U) == NULL);
+    CHECK(strcmp(ui_style_default()->id, "violet_twin") == 0);
+    CHECK(ui_style_find("forester1") == NULL);
+    CHECK(strcmp(ui_app_style_option_at(2U)->id, "general13") == 0);
+    CHECK(ui_app_style_option_at(3U) == NULL);
 
     CHECK(ui_app_style_switch_next());
     CHECK(strcmp(ui_app_current_style()->id, "general12") == 0);
     CHECK(ui_app_style_switch_next());
-    CHECK(strcmp(ui_app_current_style()->id, "forester1") == 0);
+    CHECK(strcmp(ui_app_current_style()->id, "general13") == 0);
+    CHECK(ui_app_style_switch_next());
+    CHECK(strcmp(ui_app_current_style()->id, "violet_twin") == 0);
 
     teardown_forester();
 }
@@ -829,6 +840,70 @@ static void apply_vehicle_settings(const car_vehicle_setting_t *vs)
     ui_app_apply(&view);
 }
 
+static lv_obj_t *find_color_control(lv_obj_t *root, const lv_obj_class_t *type, uint32_t rgb)
+{
+    if(lv_obj_check_type(root, type)) {
+        if(type != &lv_image_class ||
+           (lv_obj_get_style_image_recolor_opa(root, 0) != LV_OPA_TRANSP &&
+            lv_color_eq(lv_obj_get_style_image_recolor(root, 0), lv_color_hex(rgb)))) return root;
+    }
+    for(uint32_t i = 0; i < lv_obj_get_child_count(root); ++i) {
+        lv_obj_t *found = find_color_control(lv_obj_get_child(root, i), type, rgb);
+        if(found) return found;
+    }
+    return NULL;
+}
+
+static void test_vehicle_color(void)
+{
+    static const char *const styles[] = {"violet_twin", "general12", "general13"};
+    static const uint32_t presets[] = {
+        0xf5f5f5, 0x000000, 0x7e5d49, 0xd8a011, 0x890400, 0x95999c, 0x0067a5, 0x1c9a75
+    };
+    setup_forester();
+    for(unsigned style = 0; style < 3; ++style) {
+        CHECK(ui_app_set_style(styles[style]));
+        ui_app_settings_open();
+        enter_mycar();
+        mycar_move_to(UI_SETTINGS_MYCAR_STYLE, UI_SETTINGS_MYCAR_COLOR);
+        ui_key_event_t ok = {.pressed = 1, .code = UI_KEY_OK};
+        ui_app_handle_key(&ok);
+        lv_obj_t *slider = find_color_control(ui_app_settings_root(), &lv_slider_class, 0);
+        CHECK(slider != NULL);
+        if(!slider) break;
+        for(unsigned i = 0; i < sizeof(presets)/sizeof(presets[0]); ++i) {
+            ui_app_handle_key(&ok);
+            CHECK(s_settings.values.car_color_rgb == presets[i]);
+        }
+        ui_key_event_t down = {.pressed = 1, .code = UI_KEY_DOWN};
+        ui_app_handle_key(&down);
+        ui_app_handle_key(&ok);
+        CHECK(lv_slider_get_value(slider) == 2);
+        CHECK(s_settings.values.car_color_rgb == 0xff1a00);
+
+        /* The pointer emits VALUE_CHANGED while dragging. No MCU update follows. */
+        lv_slider_set_value(slider, 100, LV_ANIM_OFF);
+        lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+        CHECK(s_settings.values.car_color_rgb == 0xff00ff);
+        ui_app_handle_key(&ok);
+        CHECK(s_settings.values.car_color_rgb == 0xff0000);
+        lv_slider_set_value(slider, 50, LV_ANIM_OFF);
+        lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+        CHECK(s_settings.values.car_color_rgb == 0x004080);
+        CHECK(find_color_control(ui_app_current_root(), &lv_image_class, 0x004080) != NULL);
+        ui_app_handle_key(&down);
+        ui_app_handle_key(&ok); /* Back, then reopen the selected My car item. */
+        ui_app_handle_key(&ok);
+        CHECK(lv_slider_get_value(slider) == 50);
+        CHECK(s_settings.values.car_color_rgb == 0x004080);
+        /* Start the next style with the slider at the first gradient stop. */
+        lv_slider_set_value(slider, 0, LV_ANIM_OFF);
+        lv_obj_send_event(slider, LV_EVENT_VALUE_CHANGED, NULL);
+        ui_app_settings_close();
+    }
+    teardown_forester();
+}
+
 static void test_style_settings_selection(void)
 {
     setup_forester();
@@ -837,15 +912,21 @@ static void test_style_settings_selection(void)
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
     lv_obj_t *menu = ui_app_settings_root();
     CHECK(menu != NULL);
+    CHECK(lv_obj_get_style_x(menu, 0) == ui_app_current_style()->settings_pos.x);
+    CHECK(lv_obj_get_style_y(menu, 0) == ui_app_current_style()->settings_pos.y);
     enter_mycar();
     push_key(23U, 1U); /* open the style list */
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
     push_key(20U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
-    push_key(23U, 1U); /* select GeneralUi12 */
+    push_key(20U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
-    CHECK(strcmp(s_settings.values.dial_style, "general12") == 0);
-    CHECK(strcmp(ui_app_current_style()->id, "general12") == 0);
+    push_key(23U, 1U); /* select GeneralUi13 */
+    CHECK(car_ui_key_dispatch(&s_link, &s_ctx) == 1U);
+    CHECK(strcmp(s_settings.values.dial_style, "general13") == 0);
+    CHECK(strcmp(ui_app_current_style()->id, "general13") == 0);
+    CHECK(lv_obj_get_style_x(menu, 0) == ui_app_current_style()->settings_pos.x);
+    CHECK(lv_obj_get_style_y(menu, 0) == ui_app_current_style()->settings_pos.y);
     ui_app_settings_close();
     ui_app_settings_open();
     CHECK(ui_app_settings_root() == menu);
@@ -863,7 +944,7 @@ static void test_style_switch_persists_and_refreshes(void)
     s_cmd_count = 0U;
 
     /* 已是当前样式：不重载、不重复取数 */
-    CHECK(ui_app_switch_style("forester1"));
+    CHECK(ui_app_switch_style("violet_twin"));
     CHECK(s_cmd_count == 0U);
 
     /* 切到第二套表盘时保存配置并重新取数。 */
@@ -875,9 +956,9 @@ static void test_style_switch_persists_and_refreshes(void)
         CHECK(s_cmd_ids[i] == expected[i]);
     }
 
-    CHECK(ui_app_switch_style("forester1"));
-    CHECK(strcmp(ui_app_current_style()->id, "forester1") == 0);
-    CHECK(strcmp(s_settings.values.dial_style, "forester1") == 0);
+    CHECK(ui_app_switch_style("violet_twin"));
+    CHECK(strcmp(ui_app_current_style()->id, "violet_twin") == 0);
+    CHECK(strcmp(s_settings.values.dial_style, "violet_twin") == 0);
 
     ui_app_settings_set_cmd_cb(NULL);
     teardown_forester();
@@ -1264,7 +1345,7 @@ static void test_batch_order(void)
     push_key(20U, 1U);
     push_key(20U, 1U);
     CHECK(car_ui_key_dispatch(&s_link, &ctx) == 2U);
-    CHECK(visible_card_index(s_stack) == 3);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_SHORT_TERM);
 
     teardown_forester();
 }
@@ -1295,17 +1376,20 @@ static void test_card_mask_live(void)
         return;
     }
 
-    /* 翻到胎压（注册序号 3） */
-    push_key(20U, 1U); /* 0 -> 1 行程 */
+    /* 互联数据可先到达，不应抢占当前卡片或改变后续卡片顺序。 */
+    ui_app_demo_connect(1, "CarPlay", "Test");
+    CHECK(visible_card_index(s_stack) == CAR_CARD_NAV);
+    push_key(20U, 1U);
     (void)car_ui_key_dispatch(&s_link, &ctx);
-    push_key(22U, 1U); /* 1 -> 3 胎压（跳过关闭的 4x4-i） */
-    (void)car_ui_key_dispatch(&s_link, &ctx);
-    CHECK(visible_card_index(s_stack) == 3);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_TIRE);
 
     /* 取消勾选胎压：当前卡不可见，落到第一张可见卡（导航，序号 0） */
     CHECK(car_settings_set_center_card_mask(&s_settings,
-                                            CAR_SETTINGS_CARD_DEFAULT & ~(UINT32_C(1) << 2)));
+                                            CAR_SETTINGS_CARD_DEFAULT & ~(UINT32_C(1) << CAR_CARD_TIRE)));
     CHECK(visible_card_index(s_stack) == 0);
+    push_key(22U, 1U);
+    (void)car_ui_key_dispatch(&s_link, &ctx);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_SHORT_TERM);
 
     /* 全部关闭：中心区域没有任何可见卡，翻键也不会再显示卡片 */
     CHECK(car_settings_set_center_card_mask(&s_settings, 0U));
@@ -1316,9 +1400,34 @@ static void test_card_mask_live(void)
     (void)car_ui_key_dispatch(&s_link, &ctx);
     CHECK(visible_card_index(s_stack) == -1);
 
-    /* 重新打开导航：第一张可见卡立即回来 */
+    /* 仅开启互联，两个方向都应留在唯一可用的卡片。 */
+    CHECK(car_settings_set_center_card_mask(&s_settings, UINT32_C(1) << CAR_CARD_CONNECT));
+    CHECK(visible_card_index(s_stack) == CAR_CARD_CONNECT);
+    push_key(21U, 1U);
+    (void)car_ui_key_dispatch(&s_link, &ctx);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_CONNECT);
+    push_key(22U, 1U);
+    (void)car_ui_key_dispatch(&s_link, &ctx);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_CONNECT);
+
+    /* 重新打开所有卡片时保留当前选择，再向右回到导航。 */
     CHECK(car_settings_set_center_card_mask(&s_settings, CAR_SETTINGS_CARD_DEFAULT));
-    CHECK(visible_card_index(s_stack) == 0);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_CONNECT);
+    push_key(22U, 1U);
+    (void)car_ui_key_dispatch(&s_link, &ctx);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_NAV);
+
+    /* 出厂关闭胎压后，翻卡跳过胎压；只勾选胎压时也应留空。 */
+    s_settings.values.tire_on = 0U;
+    ui_app_settings_refresh();
+    push_key(20U, 1U);
+    (void)car_ui_key_dispatch(&s_link, &ctx);
+    CHECK(visible_card_index(s_stack) == CAR_CARD_SHORT_TERM);
+    CHECK(car_settings_set_center_card_mask(&s_settings, UINT32_C(1) << CAR_CARD_TIRE));
+    CHECK(visible_card_index(s_stack) == -1);
+    s_settings.values.tire_on = 1U;
+    ui_app_settings_refresh();
+    CHECK(visible_card_index(s_stack) == CAR_CARD_TIRE);
 
     teardown_forester();
 }
@@ -1370,97 +1479,53 @@ static void test_date_wheel(void)
     ui_key_event_t key = {.pressed = 1, .code = UI_KEY_OK};
     car_clock_t clock = {.valid = true, .year = 2026, .month = 2,
                          .day = 28, .hour = 10, .minute = 11};
-    car_units_t units = {.valid = true, .mile = true, .hour24 = true,
-                         .fahrenheit = true, .fuel_unit = 2, .pressure_unit = 1};
-    car_cmd_t expected;
-
     car_settings_reset(&settings);
     ui_settings_page_set_settings(&settings);
     ui_settings_page_set_cmd_cb(capture_cmd);
     CHECK(ui_settings_page_create(&page, lv_screen_active()));
     ui_settings_page_set_active(&page, true);
 
-    /* 非仪表时间源：只有时间源/返回两行，OK 在时间源行下发 0x05 */
-    ui_settings_page_set_date(&page, &clock, &units, 1);
+    /* MCU 尚未上报时，从系统菜单直接进入滚轮并发送修改后的分钟。 */
     page.st.view = UI_SETTINGS_VIEW_SYSTEM;
     page.st.system_index = 1;
     s_cmd_count = 0;
     CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.view == UI_SETTINGS_VIEW_DATE);
-    CHECK(page.st.date_item == 0U);
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(s_cmd_count == 1U);
-    CHECK(s_last_cmd.cmd_id == 5 && s_last_cmd.payload[0] == 6 && s_last_cmd.payload[1] == 2);
-    CHECK(page.time_source == 1);
-    /* 两行循环：0 → 1 → 0（右/上都是 next） */
+    CHECK(page.st.view == UI_SETTINGS_VIEW_DATE && page.st.date_item == 0U);
+    for(unsigned col = 0; col < 5; ++col) {
+        CHECK(lv_obj_is_visible(page.date_wheel_cols[col]));
+        CHECK(ui_settings_page_key(&page, &key));
+        CHECK(page.st.date_focus == col);
+    }
     key.code = UI_KEY_UP;
+    CHECK(ui_settings_page_key(&page, &key));
+    CHECK(lv_roller_get_selected(page.date_wheel_cols[4]) == 1U);
+    key.code = UI_KEY_OK;
+    CHECK(ui_settings_page_key(&page, &key));
+    CHECK(s_cmd_count == 0U && page.st.date_focus == 5U);
+    CHECK(ui_settings_page_key(&page, &key));
+    CHECK(s_cmd_count == 1U && s_last_cmd.cmd_id == 0x32U);
+    CHECK(s_last_cmd.op == CAR_OP_SET_GET && s_last_cmd.len == 6U);
+    const uint8_t default_time[] = {26, 1, 1, 0x80, 1, 0};
+    CHECK(memcmp(s_last_cmd.payload, default_time, sizeof(default_time)) == 0);
+    key.code = UI_KEY_DOWN;
     CHECK(ui_settings_page_key(&page, &key));
     CHECK(page.st.date_item == 1U);
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.date_item == 0U);
-    key.code = UI_KEY_LEFT;
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.date_item == 1U);
-    /* 返回行 OK：回系统设置并停在日期时间行 */
     key.code = UI_KEY_OK;
     CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.view == UI_SETTINGS_VIEW_SYSTEM && page.st.system_index == 1U);
+    CHECK(page.st.view == UI_SETTINGS_VIEW_SYSTEM && s_cmd_count == 1U);
 
-    /* 仪表时间源：进入滚轮页，光标停在时间源行（Qt sourceIndex=2）。
-     * 时间源 2 未变化 → 不重进滚轮，草稿保留上一次的值。 */
-    ui_settings_page_set_date(&page, &clock, &units, 2);
-    page.st.view = UI_SETTINGS_VIEW_SYSTEM;
-    page.st.system_index = 1;
+    ui_settings_page_set_date(&page, &clock);
     CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.view == UI_SETTINGS_VIEW_DATE);
-    CHECK(!lv_obj_has_flag(page.date_wheel_list, LV_OBJ_FLAG_HIDDEN));
-    CHECK(page.st.date_item == 2U && page.st.date_focus == 0xFFU);
+    CHECK(page.st.view == UI_SETTINGS_VIEW_DATE && page.st.date_item == 0U);
     CHECK(page.st.date_year_base == 2021U);
-    CHECK(page.st.date_values[1] == 1U && page.st.date_values[2] == 27U);
-    CHECK(strcmp(lv_label_get_text(page.title), "TIME SETTINGS") == 0U);
-    /* 时间源行 OK：下发 0x05 {6,1}（仪表 → 取反） */
-    s_cmd_count = 0;
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(s_cmd_count == 1U);
-    CHECK(s_last_cmd.cmd_id == 5 && s_last_cmd.op == CAR_OP_SET_GET &&
-          s_last_cmd.len == 2U && s_last_cmd.payload[0] == 6 && s_last_cmd.payload[1] == 1);
-    /* 行移动：2→3（返回）→0（滚轮），末端回到 0 */
-    key.code = UI_KEY_UP;
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.date_item == 3U);
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.date_item == 0U);
-    key.code = UI_KEY_OK;
-
-    /* 时间源切回仪表：重进滚轮，草稿取回读值 2026-02-28 10:11 */
-    ui_settings_page_set_date(&page, &clock, &units, 1);
-    CHECK(page.time_source == 1U);
-    CHECK(page.st.date_focus == 0xFFU);
-    CHECK(ui_settings_page_key(&page, &key)); /* OK 进入非仪表时间源页 */
-    CHECK(page.st.date_item == 0U);           /* 首项 */
-    CHECK(ui_settings_page_key(&page, &key)); /* 首项：下发时间源 */
-    key.code = UI_KEY_LEFT;                   /* 两行：next → 返回行 */
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.date_item == 1U); /* 非仪表只有时间源/返回两行 */
-    key.code = UI_KEY_OK;
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.view == UI_SETTINGS_VIEW_SYSTEM && page.st.system_index == 1U);
-    /* 时间源改回仪表：重进滚轮 */
-    ui_settings_page_set_date(&page, &clock, &units, 2);
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.view == UI_SETTINGS_VIEW_DATE);
-    CHECK(page.st.date_item == 2U && page.st.date_focus == 0xFFU);
-    /* 回到滚轮行（Qt rowCount=4 取模） */
-    key.code = UI_KEY_UP;
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.date_item == 3U);
-    key.code = UI_KEY_UP;
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(page.st.date_item == 0U && page.st.date_focus == 0xFFU);
-    CHECK(page.st.date_year_base == 2021U);
+    CHECK(strcmp(lv_label_get_text(page.title), "Time settings") == 0);
     CHECK(page.st.date_values[0] == 5U && page.st.date_values[1] == 1U &&
           page.st.date_values[2] == 27U && page.st.date_values[3] == 10U &&
           page.st.date_values[4] == 11U);
+    for(unsigned col = 0; col < 5; ++col) {
+        CHECK(lv_obj_check_type(page.date_wheel_cols[col], &lv_roller_class));
+        CHECK(lv_roller_get_selected(page.date_wheel_cols[col]) == page.st.date_values[col]);
+    }
     /* 滚轮行：OK 进入第 0 列，再 OK 到第 1 列 */
     key.code = UI_KEY_OK;
     CHECK(ui_settings_page_key(&page, &key));
@@ -1475,6 +1540,14 @@ static void test_date_wheel(void)
     key.code = UI_KEY_DOWN;
     CHECK(ui_settings_page_key(&page, &key));
     CHECK(page.st.date_values[1] == 2U);
+    CHECK(lv_roller_get_selected(page.date_wheel_cols[1]) == 2U);
+    /* 滚动到二月后同步草稿和日列，只有确认才下发。 */
+    page.st.date_values[2] = 30U;
+    s_cmd_count = 0;
+    lv_roller_set_selected(page.date_wheel_cols[1], 1U, LV_ANIM_OFF);
+    lv_obj_send_event(page.date_wheel_cols[1], LV_EVENT_VALUE_CHANGED, NULL);
+    CHECK(page.st.date_values[1] == 1U && page.st.date_values[2] == 27U);
+    CHECK(lv_roller_get_selected(page.date_wheel_cols[2]) == 27U && s_cmd_count == 0U);
     /* 月列取模：12 → 1，1 → 12 */
     page.st.date_values[1] = 12U; /* 真实 13 月，超出取模范围 */
     key.code = UI_KEY_UP;
@@ -1553,33 +1626,18 @@ static void test_date_wheel(void)
     CHECK(ui_settings_page_key(&page, &key));
     CHECK(s_cmd_count == 1U);
 
-    /* 时间制式行：24h → 12h */
-    page.st.date_focus = 0xFFU;
-    page.st.date_item = 1U;
-    key.code = UI_KEY_OK;
-    CHECK(ui_settings_page_key(&page, &key));
-    s_cmd_count = 0;
-    CHECK(ui_settings_page_key(&page, &key));
-    CHECK(car_cmd_set_units(&expected, true, false, true, 2, 1));
-    CHECK(s_cmd_count == 1U && s_last_cmd.cmd_id == expected.cmd_id);
-    CHECK(memcmp(s_last_cmd.payload, expected.payload, expected.len) == 0);
-    units.hour24 = false;
-    ui_settings_page_set_date(&page, &clock, &units, 2);
-    CHECK(!page.date_units.hour24);
-
     /* 回读不覆盖编辑中的草稿；退出后重新进入取回读值 */
     clock = (car_clock_t){.valid = true, .year = 2024, .month = 2,
                           .day = 29, .hour = 10, .minute = 11};
-    ui_settings_page_set_date(&page, &clock, &units, 2);
+    ui_settings_page_set_date(&page, &clock);
     CHECK(page.st.date_values[1] == 1U && page.st.date_values[2] == 28U);
     CHECK(page.st.date_year_base == 2021U);
-    page.st.date_item = 3U;
-    key.code = UI_KEY_OK;
-    CHECK(ui_settings_page_key(&page, &key));
+    lv_obj_send_event(page.date_wheel_back, LV_EVENT_CLICKED, NULL);
+    CHECK(s_cmd_count == 1U);
     CHECK(page.st.view == UI_SETTINGS_VIEW_SYSTEM && page.st.system_index == 1U);
     clock = (car_clock_t){.valid = true, .year = 2024, .month = 2,
                           .day = 29, .hour = 10, .minute = 11};
-    ui_settings_page_set_date(&page, &clock, &units, 2);
+    ui_settings_page_set_date(&page, &clock);
     key.code = UI_KEY_OK;
     CHECK(ui_settings_page_key(&page, &key));
     CHECK(page.st.view == UI_SETTINGS_VIEW_DATE);
@@ -1592,10 +1650,10 @@ static void test_date_wheel(void)
     CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.system_rows[1], 1)),
                  "2024.2.29 10:11") == 0);
     CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.system_rows[1], 0)),
-                 "DATE & TIME") == 0);
+                 "Date & time") == 0);
     clock = (car_clock_t){.valid = true, .year = 2026, .month = 3,
                           .day = 4, .hour = 9, .minute = 5};
-    ui_settings_page_set_date(&page, &clock, &units, 2);
+    ui_settings_page_set_date(&page, &clock);
     ui_settings_page_apply(&page);
     ui_settings_page_destroy(&page);
     ui_settings_page_set_settings(NULL);
@@ -1623,11 +1681,11 @@ static void test_date_and_connect(void)
     CHECK(ui_settings_page_key(&page, &key));
     CHECK(settings.values.connect_mode == 1);
     CHECK(lv_label_get_text(page.title)[0] == '\0'); /* Qt 互联仍在根分类中，保留图标行。 */
-    CHECK(strstr(lv_label_get_text(lv_obj_get_child(page.date_rows[0], 0)), "CONFIG ONLY") != NULL);
-    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.date_rows[1], 0)), "APPLE CARPLAY") == 0);
+    CHECK(strstr(lv_label_get_text(lv_obj_get_child(page.date_rows[0], 0)), "config only") != NULL);
+    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.date_rows[1], 0)), "Apple CarPlay") == 0);
     CHECK(ui_settings_page_key(&page, &key));
     CHECK(settings.values.connect_mode == 2);
-    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.date_rows[1], 0)), "HICAR") == 0);
+    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.date_rows[1], 0)), "HiCar") == 0);
     CHECK(ui_settings_page_key(&page, &key));
     CHECK(settings.values.connect_mode == 0);
     page.st.date_index = 0;
@@ -1659,49 +1717,22 @@ static void test_date_language(void)
     ui_key_event_t key = {.pressed = 1, .code = UI_KEY_OK};
     car_clock_t clock = {.valid = true, .year = 2026, .month = 3,
                          .day = 4, .hour = 9, .minute = 5};
-    car_units_t units = {.valid = true, .mile = true, .hour24 = true,
-                         .fahrenheit = true, .fuel_unit = 2, .pressure_unit = 1};
-
     car_settings_reset(&settings);
     CHECK(car_settings_set_language(&settings, 0));
     ui_settings_page_set_settings(&settings);
     CHECK(ui_settings_page_create(&page, lv_screen_active()));
     ui_settings_page_set_active(&page, true);
-    ui_settings_page_set_date(&page, &clock, &units, 2);
+    ui_settings_page_set_date(&page, &clock);
     page.st.view = UI_SETTINGS_VIEW_SYSTEM;
     page.st.system_index = 1;
     CHECK(ui_settings_page_key(&page, &key));
     CHECK(page.st.view == UI_SETTINGS_VIEW_DATE);
     CHECK(strcmp(lv_label_get_text(page.title), "时间设置") == 0);
-    lv_obj_t *rows[] = {page.date_wheel_rows[0], page.date_wheel_rows[1],
-                        page.date_wheel_rows[2]};
-    const char *expected[] = {"时间制式: 24小时", "时间源: 仪表", "返回"};
-    for(unsigned i = 0; i < 3; ++i) {
-        CHECK(strcmp(lv_label_get_text(lv_obj_get_child(rows[i], 0)), expected[i]) == 0);
-    }
+    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.date_wheel_back, 0)), "返回") == 0);
+    CHECK(lv_obj_get_child_count(page.date_wheel_list) == 2U);
     lv_label_set_text(lv_obj_get_child(page.date_wheel_confirm, 0), NULL); /* 还原显示用省略号 */
     CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.date_wheel_confirm, 0)),
                  "确认") == 0);
-    /* 中文 24px 不得超出滚轮行宽 */
-    for(unsigned i = 0; i < 3; ++i) {
-        lv_obj_t *label = lv_obj_get_child(rows[i], 0);
-        lv_point_t size;
-        lv_text_get_size(&size, lv_label_get_text(label),
-                         lv_obj_get_style_text_font(label, 0), 0, 0,
-                         LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-        CHECK(size.x <= 524 - 16);
-    }
-    check_label_glyphs(page.root);
-    /* 非仪表时间源同样全覆盖：首行提示，第二行时间源 */
-    units.hour24 = false;
-    ui_settings_page_set_date(&page, &clock, &units, 1);
-    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.date_wheel_rows[0], 0)),
-                 "请在音响里操作") == 0);
-    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.date_wheel_rows[1], 0)),
-                 "时间源: 中控") == 0);
-    ui_settings_page_set_date(&page, &clock, &units, 0);
-    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.date_wheel_rows[1], 0)),
-                 "时间源: 未知") == 0);
     check_label_glyphs(page.root);
     ui_settings_page_destroy(&page);
     ui_settings_page_set_settings(NULL);
@@ -1774,9 +1805,9 @@ static void test_language_factory(void)
     page.st.factory_index = 1;
     CHECK(ui_settings_page_key(&page, &key));
     CHECK(settings.values.language == 1);
-    CHECK(strcmp(lv_label_get_text(page.title), "LANGUAGE") == 0);
+    CHECK(strcmp(lv_label_get_text(page.title), "Language") == 0);
     lv_label_set_text(lv_obj_get_child(page.system_rows[3], 0), NULL);
-    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.system_rows[3], 0)), "FACTORY SETTINGS") == 0);
+    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.system_rows[3], 0)), "Factory settings") == 0);
     CHECK(ui_settings_page_back(&page));
     page.st.system_index = 3;
     CHECK(ui_settings_page_key(&page, &key));
@@ -1856,7 +1887,7 @@ static void test_factory_password_wheels(void)
     CHECK(page.st.view == UI_SETTINGS_VIEW_FACTORY_PASSWORD);
     CHECK(!lv_obj_has_flag(page.password_list, LV_OBJ_FLAG_HIDDEN));
     CHECK(lv_obj_has_flag(page.factory_list, LV_OBJ_FLAG_HIDDEN));
-    CHECK(strcmp(lv_label_get_text(page.title), "FACTORY SETTINGS") == 0);
+    CHECK(strcmp(lv_label_get_text(page.title), "Factory settings") == 0);
     lv_obj_update_layout(page.root);
     CHECK(lv_obj_get_x(page.password_bg) == 64 && lv_obj_get_y(page.password_bg) == 0);
     lv_image_header_t header;
@@ -1986,9 +2017,19 @@ static void test_settings_visible_geometry(void)
             CHECK(!lv_obj_has_flag(page.root_bar, LV_OBJ_FLAG_HIDDEN));
             CHECK(lv_obj_get_y(page.root_bar) == 80);
             for(unsigned item = 0; item < UI_SETTINGS_ROOT_COUNT; ++item) {
-                CHECK(lv_obj_get_x(page.root_menu[item]) == 70 + 100 * (int32_t)item);
-                CHECK(lv_obj_get_y(page.root_menu[item]) == 10);
-                CHECK(lv_obj_get_width(page.root_menu[item]) == 52);
+                lv_obj_t *slot = page.root_menu[item];
+                CHECK(lv_obj_get_x(slot) + lv_obj_get_width(slot) / 2 == 96 + 100 * (int32_t)item);
+                CHECK(lv_obj_get_y(slot) + lv_obj_get_height(slot) / 2 == 36);
+                CHECK(lv_obj_get_width(slot) == 68 && lv_obj_get_height(slot) == 68);
+                if(item == selected) {
+                    lv_obj_t *img = lv_obj_get_child(slot, 0);
+                    lv_area_t box, icon;
+                    lv_obj_get_coords(slot, &box);
+                    lv_obj_get_coords(img, &icon);
+                    CHECK(lv_image_get_scale(img) == 294);
+                    CHECK(icon.x1 - box.x1 >= 4 && box.x2 - icon.x2 >= 4);
+                    CHECK(icon.y1 - box.y1 >= 4 && box.y2 - icon.y2 >= 4);
+                }
                 CHECK(lv_obj_has_flag(lv_obj_get_child(page.root_menu[item], 1),
                                       LV_OBJ_FLAG_HIDDEN) == (item != selected));
             }
@@ -2018,7 +2059,7 @@ static void test_settings_visible_geometry(void)
         CHECK(lv_label_get_text(page.title)[0] == '\0');
         CHECK(lv_obj_get_height(page.system_list) == 300);
         CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.system_rows[1], 0)),
-                     language == 0 ? "日期时间" : "DATE & TIME") == 0);
+                     language == 0 ? "日期时间" : "Date & time") == 0);
         CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.system_rows[1], 1)), "--.--") == 0);
         for(unsigned i = 0; i < UI_SETTINGS_SYSTEM_COUNT; ++i) {
             page.st.system_index = i;
@@ -2040,11 +2081,12 @@ static void test_settings_visible_geometry(void)
     ui_settings_page_set_settings(NULL);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     lv_display_t *display;
+    bool cluster_only = argc == 2 && strcmp(argv[1], "--cluster") == 0;
 
-    lv_init();
+    ui_lv_init();
     display = lv_display_create(1920, 720);
     if(display == NULL) {
         return 1;
@@ -2066,23 +2108,31 @@ int main(void)
     test_style_switch_key();
     test_general12_needle_sweep();
     test_style_options_per_vehicle();
+    test_vehicle_color();
     test_style_settings_selection();
     test_style_switch_persists_and_refreshes();
-    test_settings_vehicle_light();
-    test_settings_vehicle_turn_wiper();
-    test_settings_vehicle_service();
-    test_settings_vehicle_gated();
+    if(!cluster_only) {
+        test_settings_vehicle_light();
+        test_settings_vehicle_turn_wiper();
+        test_settings_vehicle_service();
+        test_settings_vehicle_gated();
+    }
     test_batch_order();
     test_card_mask_live();
     test_empty_queue();
-    test_boot_animation_selection();
+    if(!cluster_only) test_boot_animation_selection();
     test_date_and_connect();
-    test_date_wheel();
-    test_date_language();
-    test_language_factory();
-    test_factory_password_wheels();
-    test_settings_visible_geometry();
+    if(!cluster_only) {
+        test_date_wheel();
+        test_date_language();
+        test_language_factory();
+        test_factory_password_wheels();
+        test_settings_visible_geometry();
+    }
 
+    ui_app_deinit();
+    lv_display_delete(display);
+    lv_deinit();
     printf("steering_key: %d checks, %d failures\n", g_checks, g_failures);
     return (g_failures == 0) ? 0 : 1;
 }

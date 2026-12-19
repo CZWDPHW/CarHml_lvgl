@@ -32,7 +32,7 @@ typedef enum {
     CAR_UNIT_THREE = 2,
 } car_unit_system_t;
 
-/* ECO 历史记录条数（Qt historyModel 固定 4 条） */
+/* ECO 历史记录条数（ 固定 4 条） */
 #define CAR_SETTINGS_ECO_HISTORY_SLOTS 4U
 /* Y 轴量程 30.0 l/100km（Qt EcoavgShow.maxScale），以 ×10 存 */
 #define CAR_SETTINGS_ECO_HISTORY_SCALE_X10 300U
@@ -48,34 +48,39 @@ typedef struct {
     uint32_t center_card_mask;                   // 中心卡片可见位图，0 表示全部关闭
     /* 行车信息显示开关，对应 Qt SettingsMgr 的同名字段 */
     uint8_t out_temperature;                     // OutTemperatureOnOff，缺省关
+    uint8_t digital_speed_on;                    /* 所有车型的numeric speed, default on */
     uint8_t gear_on;                             // gearOnOff，缺省开
     uint8_t avg_fuel_on;                         // avgFuelOnOff，缺省关
-    /* 常规设置：Qt PageGeneralSettings 的本地字段 */
+    /* 常规设置：本地字段 */
     uint8_t daylight;                            // daylightvalue，0~100，缺省 100
     uint8_t nightlight;                          // nightlightvalue，0~100，缺省 100
     uint8_t speed_limit_on;                      // speedlimitOnOff，缺省关
+    /* Qt SettingsMgr.speedLimitValue：超速预警值（km/h），缺省 120 */
+    uint8_t speed_limit_value;
     /* ECO 设置：Qt EcoSettings 的本地字段 */
     uint8_t eco_indicator;                       // ecoindicator，缺省开
     /*
      * ecoOrfuel：ECO 卡显示形态。1 = 油门引导（圆环），0 = 油耗（水平刻度）。
-     * Qt：showCircularMode = ecoIndicator && ecoOrfuel && ecoEnable。
+     * showCircularMode = ecoIndicator && ecoOrfuel && ecoEnable。
      */
     uint8_t eco_or_fuel;// ECO 卡显示形态
     /*
-     * ECO 历史：Qt EcoavgShow.historyModel 的最近 4 次平均油耗（×10，0.1 l/100km）。
-     * 索引 0 最旧、3 最新；0 表示该项空（Qt resetAllData 把 val 置 0）。
+     * ECO 历史：EcoavgShow.historyModel 的最近 4 次平均油耗（×10，0.1 l/100km）。
+     * 索引 0 最旧、3 最新；0 表示该项空（resetAllData 把 val 置 0）。
      */
+    uint16_t eco_best_x10; /* Best recorded average, initially 30.0 l/100km. */
     uint16_t eco_history_x10[CAR_SETTINGS_ECO_HISTORY_SLOTS];// ECO 历史记录（×10，0.1 l/100km）
-    /* 雷达显示开关：Qt SettingsMgr.radaronoff（名字取反，实为“雷达开启”），缺省开 */
+    /* 雷达显示开关：SettingsMgr.radaronoff（名字取反，实为“雷达开启”），缺省开 */
     uint8_t radar_on;// 雷达显示开关
-    /* 四驱灯/提示可见性：Qt SettingsMgr.show4h，缺省关 */
+    /* 四驱灯/提示可见性：SettingsMgr.show4h，缺省关 */
     uint8_t show_4h;// 四驱灯/提示可见性
-    uint32_t car_color_rgb;                     /* Qt #004a6b */
-    uint8_t right_hand_drive;                   /* Qt isRightHand=false */
+    uint32_t car_color_rgb;                     /*  #004a6b */
+    uint8_t right_hand_drive;                   /*  isRightHand=false */
     uint8_t connect_enabled;// 连接开关
     uint8_t connect_mode;                       /* 0 Android Auto / 1 CarPlay / 2 HiCar */
-    uint8_t animation_style;                    /* Qt BootAnimation/animationStyle，0~1 */
-    uint8_t language;                           /* Qt stable IDs 0..18; implemented 0/1 */
+    uint8_t animation_style;                    /*  BootAnimation/animationStyle，0~1 */
+    uint8_t boot_logo_on;                       /* Bootloader 标志，独立于开机动画 */
+    uint8_t language;                           /*  stable IDs 0..18; implemented 0/1 */
     uint16_t factory_features;                  /* visibility only, never MCU status */
     uint8_t tire_on;// 轮胎开关
     uint8_t door_on;// 门开关
@@ -84,13 +89,26 @@ typedef struct {
 } car_settings_values_t;
 
 /*
- * 中心卡片位（与设置页列表顺序一致）：
- * 0 NAV / 1 4X4-I / 2 TIRE / 3 CHASSIS / 4 ITINERARY /
- * 5 SHORT TERM / 6 FUEL / 7 ECO / 8 MUSIC / 9 CONNECT
+ * 中心卡片位号：设置位图、Forester1 页签、General 卡片三者共用这一套编号。
+ * 位号 = 页签序号，因此删除中间某张卡会使后续位号整体前移，必须同步修改
+ * Forester1 的卡片枚举、设置页 s_card_labels[] 与本默认掩码。
  */
-#define CAR_SETTINGS_CARD_COUNT 10U
-/* Qt 缺省：m_show4iCard=false，其余为 true */
-#define CAR_SETTINGS_CARD_DEFAULT UINT32_C(0x3FD)
+typedef enum {
+    CAR_CARD_NAV = 0,
+    // CAR_CARD_ITINERARY,     
+    CAR_CARD_TIRE,         
+    // CAR_CARD_CHASSIS,      
+    CAR_CARD_SHORT_TERM,    
+    CAR_CARD_FUEL,         
+    // CAR_CARD_MUSIC,         
+    CAR_CARD_ECO,           /* ECO 评价卡，固定排在互联之前 */
+    CAR_CARD_CONNECT,       /* 互联永远保持最后一项 */
+    CAR_CARD_BIT_COUNT      /* cluster 专属卡片的起始位号 */
+} car_card_bit_t;
+
+#define CAR_SETTINGS_CARD_COUNT CAR_CARD_BIT_COUNT
+#define CAR_SETTINGS_CARD_DEFAULT UINT32_C(0x3F)   //6张卡片默认开
+
 
 /* 变更通知：mask 为 CAR_SETTINGS_CHANGED_* 的组合 */
 #define CAR_SETTINGS_CHANGED_UNIT_MILEAGE (UINT32_C(1) << 0)
@@ -114,6 +132,9 @@ typedef struct {
 #define CAR_SETTINGS_CHANGED_CONNECT (UINT32_C(1) << 18)
 #define CAR_SETTINGS_CHANGED_UNIT_FUEL (UINT32_C(1) << 19)
 #define CAR_SETTINGS_CHANGED_UNIT_PRESSURE (UINT32_C(1) << 20)
+
+#define CAR_SETTINGS_CHANGED_DIGITAL_SPEED (UINT32_C(1) << 21)
+#define CAR_SETTINGS_CHANGED_BOOT_LOGO (UINT32_C(1) << 22)
 
 typedef void (*car_settings_notify_t)(void *user, uint32_t changed_mask);
 
@@ -151,10 +172,11 @@ bool car_settings_set_unit(car_settings_t *settings,
                         );
 bool car_settings_set_dark_mode(car_settings_t *settings, uint8_t dark_mode);
 bool car_settings_set_dial_style(car_settings_t *settings, const char *style_id);
-bool car_settings_set_center_card_mask(car_settings_t *settings, uint32_t mask);
+bool car_settings_set_center_card_mask(car_settings_t *settings, uint32_t mask);// 设置中心卡片的可见位图
 
 /* 行车信息显示开关：值为 0/1，未变化返回 false */
 bool car_settings_set_out_temperature(car_settings_t *settings, bool on);
+bool car_settings_set_digital_speed_on(car_settings_t *settings, bool on);
 bool car_settings_set_gear_on(car_settings_t *settings, bool on);
 bool car_settings_set_avg_fuel_on(car_settings_t *settings, bool on);
 
@@ -162,6 +184,8 @@ bool car_settings_set_avg_fuel_on(car_settings_t *settings, bool on);
 bool car_settings_set_brightness(car_settings_t *settings, uint8_t day, uint8_t night);
 /* 超速报警与 ECO 指示：值为 0/1，未变化返回 false */
 bool car_settings_set_speed_limit_on(car_settings_t *settings, bool on);
+/* 超速预警值（km/h）：0 表示未设置，未变化返回 false */
+bool car_settings_set_speed_limit_value(car_settings_t *settings, uint8_t speed_kph);
 bool car_settings_set_eco_indicator(car_settings_t *settings, bool on);
 /* ECO 卡形态：true = 油门引导（圆环），false = 油耗（水平刻度），未变化返回 false */
 bool car_settings_set_eco_or_fuel(car_settings_t *settings, bool throttle_guide);
@@ -170,6 +194,7 @@ bool car_settings_set_radar_on(car_settings_t *settings, bool on);
 bool car_settings_set_show_4h(car_settings_t *settings, bool on);
 bool car_settings_set_appearance(car_settings_t *settings, uint32_t rgb, bool right_hand);
 bool car_settings_set_animation_style(car_settings_t *settings, uint8_t style);
+bool car_settings_set_boot_logo(car_settings_t *settings, bool on);
 bool car_settings_set_connect(car_settings_t *settings, bool enabled, uint8_t mode);
 bool car_settings_set_language(car_settings_t *settings, uint8_t language);
 bool car_settings_set_factory(car_settings_t *settings, uint16_t features,

@@ -2,6 +2,7 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include "carmw/car_upgrade.h"
+#include "carmw/car_boot_logo.h"
 #include "carmw/car_port_posix.h"
 #include "carmw/car_md5.h"
 #include "carmw/car_ymodem.h"
@@ -27,6 +28,7 @@ struct car_upgrade {
     /* Handshakes are protected by lock; UI alone controls the normal link. */
     int save_request, serial_request;
     bool suspended, restart_thread;
+    bool logo_pending, logo_enabled;
 };
 static bool cancelled(void *user) { return atomic_load(&((car_upgrade_t *)user)->stop); }
 static bool delay(car_upgrade_t *u, unsigned ms)
@@ -181,16 +183,41 @@ static bool mcu_candidates(car_upgrade_t *u, const char *volume)
     closedir(dir); phase(u,CAR_UPGRADE_MCU,current?CAR_UPGRADE_CURRENT:CAR_UPGRADE_FAILED);
     return current;
 }
-static void run_package(car_upgrade_t *u, const car_upgrade_package_t *package)
+bool car_upgrade_hold_for_logo(car_upgrade_t *u)
+{
+    if(!u) return true;
+    pthread_mutex_lock(&u->lock);
+    bool available = !u->logo_pending && !u->status.visible && !u->status.busy &&
+                     !u->status.reboot_required;
+    if(available) u->logo_pending = true;
+    pthread_mutex_unlock(&u->lock);
+    return available;
+}
+
+void car_upgrade_release_logo(car_upgrade_t *u)
+{
+    if(!u) return;
+    pthread_mutex_lock(&u->lock);
+    u->logo_pending = false;
+    pthread_mutex_unlock(&u->lock);
+}
+
+static bool run_package(car_upgrade_t *u, const car_upgrade_package_t *package)
 {
     bool success=true,reboot=false;
     pthread_mutex_lock(&u->lock);
+    if(u->logo_pending || u->status.reboot_required) {
+        pthread_mutex_unlock(&u->lock);
+        return false;
+    }
     u->status.visible=true; u->status.busy=true; u->status.finished=false;
     u->status.mcu_percent=0; u->status.success=false; u->status.reboot_required=false;
     for(unsigned i=0;i<CAR_UPGRADE_COMPONENTS;++i) u->status.phase[i]=CAR_UPGRADE_WAITING;
+    if(!package->logo[0]) u->status.phase[CAR_UPGRADE_LOGO]=CAR_UPGRADE_MISSING;
     ++u->status.revision; pthread_mutex_unlock(&u->lock);
     if(!request_save(u)) {
-        for(unsigned i=0;i<CAR_UPGRADE_COMPONENTS;++i) phase(u,i,CAR_UPGRADE_SAVE_FAILED);
+        for(unsigned i=0;i<CAR_UPGRADE_COMPONENTS;++i)
+            if(i!=CAR_UPGRADE_LOGO || package->logo[0]) phase(u,i,CAR_UPGRADE_SAVE_FAILED);
         success=false; goto finished;
     }
     if(package->system[0]) {
@@ -224,10 +251,37 @@ static void run_package(car_upgrade_t *u, const car_upgrade_package_t *package)
         if(slash) { *slash=0; success&=mcu_candidates(u,volume); }
         else success=false;
     } else phase(u,CAR_UPGRADE_MCU,CAR_UPGRADE_MISSING);
+    if(package->logo[0] && !cancelled(u)) {
+        bool changed=false;
+        phase(u,CAR_UPGRADE_LOGO,CAR_UPGRADE_COPYING);
+        if(!car_upgrade_install_logo(package->logo,u->home,&changed)) {
+            phase(u,CAR_UPGRADE_LOGO,CAR_UPGRADE_FAILED);
+            success=false;
+        } else if(!u->logo_enabled) {
+            phase(u,CAR_UPGRADE_LOGO,changed?CAR_UPGRADE_SUCCESS:CAR_UPGRADE_CURRENT);
+        } else if(!success || cancelled(u)) {
+            phase(u,CAR_UPGRADE_LOGO,CAR_UPGRADE_LOGO_DEFERRED);
+        } else {
+            /* A previous local-only update may still differ from the UBI volume. */
+            phase(u,CAR_UPGRADE_LOGO,CAR_UPGRADE_LOGO_WRITING);
+            car_boot_logo_result_t result=car_boot_logo_apply_usb(u->home);
+            if(result==CAR_BOOT_LOGO_WRITTEN) {
+                phase(u,CAR_UPGRADE_LOGO,CAR_UPGRADE_LOGO_APPLIED);
+                reboot=true;
+            } else if(result==CAR_BOOT_LOGO_CURRENT) {
+                phase(u,CAR_UPGRADE_LOGO,CAR_UPGRADE_LOGO_MATCHED);
+            } else {
+                phase(u,CAR_UPGRADE_LOGO,CAR_UPGRADE_LOGO_WRITE_FAILED);
+                success=false;
+                reboot=false; /* Never reboot automatically after an uncertain write. */
+            }
+        }
+    }
 finished:
     pthread_mutex_lock(&u->lock);
     u->status.busy=false; u->status.finished=true; u->status.success=success && !cancelled(u);
     u->status.reboot_required=reboot; ++u->status.revision; pthread_mutex_unlock(&u->lock);
+    return true;
 }
 static bool detect_package(car_upgrade_t *u, car_upgrade_package_t *p)
 {
@@ -257,6 +311,7 @@ static void *worker_main(void *user)
 {
     car_upgrade_t *u=user;
     char consumed[CAR_UPGRADE_PATH]="";
+    car_upgrade_prune_releases(u->home);
     while(!cancelled(u)) {
         car_upgrade_package_t package;
         if(detect_package(u,&package)) {
@@ -265,7 +320,7 @@ static void *worker_main(void *user)
                 if(!delay(u,2000)) break;
                 car_upgrade_package_t settled;
                 if(detect_package(u,&settled)) {
-                    strcpy(consumed,settled.volume); run_package(u,&settled);
+                    if(run_package(u,&settled)) strcpy(consumed,settled.volume);
                 }
             }
         } else {
@@ -324,7 +379,11 @@ void car_upgrade_poll(car_upgrade_t *u, car_upgrade_status_t *status)
     pthread_mutex_unlock(&u->lock);
     if(save==1) {
         bool ok=!u->config.save_settings || u->config.save_settings(u->config.user);
-        pthread_mutex_lock(&u->lock); u->save_request=ok?2:-1; pthread_mutex_unlock(&u->lock);
+        bool enabled=u->config.logo_enabled && u->config.logo_enabled(u->config.user);
+        pthread_mutex_lock(&u->lock);
+        u->logo_enabled=enabled;
+        u->save_request=ok?2:-1;
+        pthread_mutex_unlock(&u->lock);
     }
     if(serial==1) {
         u->restart_thread=u->link->thread_started;

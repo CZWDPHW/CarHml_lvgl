@@ -299,7 +299,7 @@ static void render_main(const char *path)
     view.state.clock.hour24 = true;
     CHECK(ui_app_init());
     ui_app_settings_set_settings(&settings);
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     ui_app_apply(&view);
     lv_tick_inc(150);
     lv_anim_refr_now();
@@ -418,6 +418,10 @@ static void render_main(const char *path)
         for(unsigned col = 0; col < 4U; ++col)
             lv_roller_set_selected(menu.password_rollers[col], password[col], LV_ANIM_OFF);
         save_variant(path, language ? "settings-password-ok-en" : "settings-password-ok-zh");
+        menu.st.view = UI_SETTINGS_VIEW_FACTORY_LOGO;
+        menu.st.logo_state = UI_LOGO_CONFIRM;
+        ui_settings_page_apply(&menu);
+        save_variant(path, language ? "logo-en" : "logo-zh");
     }
     ui_settings_page_destroy(&menu);
     ui_settings_page_set_settings(NULL);
@@ -425,7 +429,7 @@ static void render_main(const char *path)
 
 int main(int argc, char **argv)
 {
-    lv_init();
+    ui_lv_init();
     lv_display_t *display = lv_display_create(1920, 720);
     if(!display) return 1;
     lv_timer_pause(lv_display_get_refr_timer(display));

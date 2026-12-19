@@ -6,8 +6,7 @@
  *   7 个 DoorClip 各 720×550，源图 1024×1024、scale 0.6、偏移 (170,240)
  *   任一车门/引擎盖/后备箱打开时显示；同时主页面中心内容被隐藏
  *
- * 素材已在 assets/src 里预渲染成 720×550（PIL 复刻 Qt 的缩放与裁剪），
- * 运行时只按车门状态切换 7 张图的可见性。
+ * LVGL 将 Style2 的透明 PNG 按同一原点叠放，在页面中央显示车门状态。
  */
 #ifndef CARMW_UI_OV_DOOR_H
 #define CARMW_UI_OV_DOOR_H

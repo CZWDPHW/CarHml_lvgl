@@ -3,6 +3,7 @@
  */
 #include "test_util.h"
 
+#include "ui/ui_common.h"
 #include "ui/ui_i18n.h"
 #include "ui/ui_theme.h"
 #include "ui/settings/ui_settings_language.h"
@@ -196,13 +197,13 @@ static void test_settings_catalogs(lv_obj_t *parent)
     for(size_t i = 0; i < sizeof(languages); ++i) {
         uint8_t language = languages[i];
         ui_settings_label_set_id(label, UI_TEXT_PARK_VOLUME, language);
-        CHECK(strcmp(text_of(label), language == 0U ? "雷达音量" : "Radar Vol") == 0);
+        CHECK(strcmp(text_of(label), language == 0U ? "雷达音量" : "Radar vol") == 0);
         CHECK(ui_font_pixels(font_of(label)) == (language == 0U ? 26U : 22U));
         ui_settings_translate(box, language);
-        CHECK(strcmp(text_of(label), language == 0U ? "雷达音量" : "Radar Vol") == 0);
+        CHECK(strcmp(text_of(label), language == 0U ? "雷达音量" : "Radar vol") == 0);
     }
     /* A source-text page can reuse a previously keyed label (notably titles). */
-    ui_settings_label_set_text(label, "VERSION INFO");
+    ui_settings_label_set_text(label, "Version info");
     ui_settings_translate(box, 0U);
     CHECK(strcmp(text_of(label), "版本信息") == 0);
     ui_settings_label_set_text(label, "");
@@ -220,7 +221,7 @@ static void test_settings_catalogs(lv_obj_t *parent)
 
 int main(void)
 {
-    lv_init();
+    ui_lv_init();
     /* Object-state test without window or rendering. */
     lv_display_t *display = lv_display_create(1920, 720);
 

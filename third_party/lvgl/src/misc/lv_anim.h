@@ -89,12 +89,12 @@ typedef bool lv_anim_enable_t;
 /** Get the current value during an animation*/
 typedef int32_t (*lv_anim_path_cb_t)(const lv_anim_t *);
 
-/** Generic prototype of "animator" functions.
- * First parameter is the variable to animate.
- * Second parameter is the value to set.
- * Compatible with `lv_xxx_set_yyy(obj, value)` functions
- * The `x` in `_xcb_t` means it's not a fully generic prototype because
- * it doesn't receive `lv_anim_t *` as its first argument*/
+/** “动画器” 函数的通用原型。
+第一个参数是要做动画效果的变量。
+第二个参数是要设置的值。
+与 lv_xxx_set_yyy(obj, value) 这类函数兼容。
+_xcb_t 里的 x 代表它并非完全通用的原型，
+因为它没有把 lv_anim_t * 作为第一个参数传入 */
 typedef void (*lv_anim_exec_xcb_t)(void *, int32_t);
 
 /** Same as `lv_anim_exec_xcb_t` but receives `lv_anim_t *` as the first parameter.

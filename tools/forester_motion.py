@@ -7,32 +7,43 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[1]
 NAV = ROOT / "assets/src/SubaruForester/navigation"
 OUT = NAV / "motion"
-VIEW = (170, 330, 830, 670)
+VIEW = (110, 330, 924, 755)
 STEPS = 4
 
 
-def shifted(image, dx, dy):
-    return image.transform(image.size, Image.Transform.AFFINE, (1, 0, -dx, 0, 1, -dy),
+def road_view(image, dx=0, dy=0):
+    # The visible tires meet the ground at (335, 545) and (528, 601).
+    # Align the near stripe with that axle-to-axle slope, 23 px outside the tires.
+    left, top, right, bottom = VIEW
+    shear, stretch = 0.10, 1.32
+    source_y = 592 + (top - 568 - shear * (left - 335)) / stretch
+    inverse = (1, 0, left - dx, -shear / stretch, 1 / stretch, source_y - dy)
+    return image.transform((right - left, bottom - top), Image.Transform.AFFINE, inverse,
                            resample=Image.Resampling.BILINEAR)
 
 
 def driving_frames():
     lanes = [Image.open(NAV / f"CheDao_{i:02}.png").convert("RGBa") for i in range(1, 5)]
-    bodies = [Image.open(NAV / f"lun_{i:02}.png").crop(VIEW).convert("RGBa") for i in range(1, 5)]
+    bodies = [Image.open(NAV / f"lun_{i:02}.png").crop(VIEW).convert("RGBA") for i in range(1, 5)]
+    wheel_poses = [body.convert("RGBa") for body in bodies]
+    # Fade the markings before the lower instrument bezel at page y=540.
+    rows = np.arange(VIEW[3] - VIEW[1])
+    opacity = np.clip((330 - rows) / 42, 0, 1) * 0.62
     frames = []
     for i, lane in enumerate(lanes):
         following = (i + 1) % len(lanes)
         for step in range(STEPS):
             t = step / STEPS
             if step == 0:
-                road = Image.open(NAV / f"CheDao_{i+1:02}.png").convert("RGBA").crop(VIEW)
-                body = Image.open(NAV / f"lun_{i+1:02}.png").convert("RGBA").crop(VIEW)
+                road = road_view(lane).convert("RGBA")
+                body = bodies[i]
             else:
                 # Adjacent road markings advance about 26 px right and 4 px down.
-                road = Image.blend(shifted(lane, 26*t, 4*t),
-                                   shifted(lanes[following], 26*(t-1), 4*(t-1)), t)
-                road = road.crop(VIEW).convert("RGBA")
-                body = Image.blend(bodies[i], bodies[following], t).convert("RGBA")
+                road = Image.blend(road_view(lane, 26*t, 4*t),
+                                   road_view(lanes[following], 26*(t-1), 4*(t-1)), t).convert("RGBA")
+                body = Image.blend(wheel_poses[i], wheel_poses[following], t).convert("RGBA")
+            alpha = np.asarray(road.getchannel("A")) * opacity[:, None]
+            road.putalpha(Image.fromarray(alpha.round().astype(np.uint8)))
             frames.append(Image.alpha_composite(road, body))
     return frames
 
@@ -54,7 +65,7 @@ def motion_rects(frames):
 def main():
     OUT.mkdir(exist_ok=True)
     frames = driving_frames()
-    base = frames[0].copy()
+    base = Image.open(NAV / "lun_01.png").crop(VIEW).convert("RGBA")
     layers = []
     for i, rect in enumerate(motion_rects(frames)):
         x, y, right, bottom = rect

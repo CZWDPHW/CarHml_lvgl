@@ -78,7 +78,7 @@ typedef struct {
     car_session_t session;// 手握话管理器
     car_state_store_t store;// 状态存储器
 
-    car_state_t pending;      /* 写者私有，攒够一次提交给 store */
+    car_state_t pending;      /* 所有的数据状态，写者私有，攒够一次提交给 store */
     uint64_t pending_mask;// 待处理状态掩码
 
     car_cmd_t tx[CAR_LINK_TX_DEPTH];// 发送队列

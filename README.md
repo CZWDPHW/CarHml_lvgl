@@ -18,6 +18,33 @@
 
 ---
 
+## PC 换图和 T113 单文件部署
+
+两端共用 `assets/src/` 和 `UI_IMG("General13/speed.png")` 这类路径。CMake 按 `CARMW_PLATFORM` 自动选择图片来源。
+
+**PC 模拟器**从当前工作目录的 `./assets/src/` 读取图片。在项目根目录启动，在原路径替换图片后按 **F5**，即可清空 LVGL 图片缓存并重建当前仪表样式，无需重新编译。开关机 GIF 在下次播放时读取。
+
+```bash
+cmake -S . -B build-pc -DCARMW_PLATFORM=PC
+cmake --build build-pc --target carmw_ui_demo -j
+./build-pc/bin/carmw_ui_demo
+```
+
+**T113** 使用 Linux 交叉编译环境。首次配置时将 ARM 工具链的 `bin` 目录加入 `PATH`，再执行以下命令。已有 `build_t113` 配置时只需执行最后一行。
+
+```bash
+cmake -S . -B build_t113 -DCARMW_PLATFORM=BOARD -DCARMW_BUILD_TESTS=OFF \
+  -DCMAKE_SYSTEM_NAME=Linux -DCMAKE_SYSTEM_PROCESSOR=arm \
+  -DCMAKE_C_COMPILER=arm-linux-gnueabihf-gcc \
+  -DCMAKE_CXX_COMPILER=arm-linux-gnueabihf-g++ \
+  -DCMAKE_ASM_COMPILER=arm-linux-gnueabihf-gcc
+cmake --build build_t113 --target carmw_ui_demo -j
+```
+
+构建时自动收集 `assets/src/` 下的 PNG、GIF、JPG、JPEG 和 SVG，原样链接到只读段。当前 LVGL 解码器支持 PNG 和 GIF。换图、增删图片后重新构建即可。部署时只需复制 `build_t113/bin/carmw_ui_demo`，无需复制图片目录。板端继续使用系统动态库、原有配置和启动脚本。U 盘升级文件名和校验规则见 [升级说明](docs/UPGRADE_PORT.md)。
+
+T113 关机动画使用 `assets/compiled/shutdown.inc` 和 `shutdown.bin` 记录每帧变化的区域，运行时仅刷新这些区域。更换 `assets/src/Boot/car_shutdown.gif` 后，在项目根目录运行 `python tools/shutdown_frames.py`（需要 Pillow），再重新构建。当前生成器支持 1920×720、全片共用不超过 256 种颜色的 GIF。缓存缺失或与源文件不匹配时，程序仍可播放原 GIF，但会恢复全屏解码和刷新。
+
 ## 1. 先跑起来
 
 ```bash

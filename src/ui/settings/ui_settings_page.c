@@ -4,7 +4,7 @@
  * 设置状态机与显示分别对照 Qt：
  *   qml/main.qml            settingStackView 594×504，x=663，y=120；
  *                           8 秒无按键自动关闭（reSettings），由 ui_app 计时。
- *   PageMainSettings.qml    5 个分类图标固定横排，选中换图并显示红条，
+ *   PageMainSettings.qml    5 个分类图标固定横排，选中换图并显示高亮框，
  *                           selectedIndex 初值 -1，第一次 OK 只是进入分类。
  *   PageMyCarItem.qml       第一次 OK 锁定列表（isOk），之后 OK 才执行子项。
  *   PageUnitSettings.qml    里程/温度按 OK 循环切换，确定写回并返回。
@@ -12,19 +12,14 @@
  *
  * 设置标签由 ui_settings_language 提供中英切换（中文缺字时逐字回退并收缩行宽）。
  */
-/* 板端用 clock_settime 同步系统时间，需 POSIX 2008 声明 */
-#if defined(CARMW_PLATFORM_BOARD) && !defined(_POSIX_C_SOURCE)
-#define _POSIX_C_SOURCE 200809L
-#endif
-
 #include "ui/settings/ui_settings_page.h"
 
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 
+#include "carmw/car_app_version.h"
 #include "ui/ui_app.h"
 #include "ui/ui_common.h"
 #include "ui/ui_theme.h"
@@ -55,8 +50,6 @@ static unsigned cleanup_status(void)
 
 #define SETTINGS_W 594
 #define SETTINGS_H 504
-#define SETTINGS_X ((UI_DESIGN_W - SETTINGS_W) / 2)
-#define SETTINGS_Y 120
 
 #define ROOT_BAR_Y 80  /* Qt 图标父容器 y=80，图标局部 y=10 */
 #define ROOT_BAR_H 80
@@ -85,21 +78,16 @@ static unsigned cleanup_status(void)
 #define CARD_BOX 24
 
 #define COLOR_YELLOW 0xFFF59A
+#define COLOR_SELECTED_TEXT 0xE4F5FF
 #define COLOR_GRAY 0x848484
 
-/* 日期时间滚轮（Qt PageDateSettings instrumentMode）：524 宽内容区 */
+/* 日期时间滚轮（Qt PageDateSettings）：524 宽内容区 */
 #define DATE_WHEEL_W 524
 #define DATE_WHEEL_X ((SETTINGS_W - DATE_WHEEL_W) / 2)
 #define DATE_WHEEL_H 110
 #define DATE_WHEEL_CELL_H (DATE_WHEEL_H / 3)
-#define DATE_WHEEL_BOX_W 466
-#define DATE_WHEEL_BOX_H 110
 #define DATE_WHEEL_GROUP_Y 16 /* 滚轮条在 body 内的起点 */
-#define DATE_WHEEL_CONFIRM_W 76
-#define DATE_WHEEL_COL_X { 0, 192, 256, 320, 406 } /* 年 184 + 8 + 60 + 4 + 60 + 12 + 74 + 8 + 74 */
-#define DATE_WHEEL_COL_W { 184, 60, 60, 74, 74 }
 #define DATE_WHEEL_ROW_H 58
-#define DATE_REF_GRAY 0x555555 /* 滚轮上下两行：非当前值的暗色 */
 
 #define NONE 0xFFU
 
@@ -118,24 +106,24 @@ static const char *const s_root_icons[UI_SETTINGS_ROOT_COUNT][2] = {
 };
 
 static const char *const s_system_labels[UI_SETTINGS_SYSTEM_COUNT] = {
-    "LANGUAGE", "DATE & TIME", "VERSION INFO", "FACTORY SETTINGS",
-    "CLEAR CACHE", "BOOT ANIMATION", "BACK",
+    "Language", "Date & time", "Version info", "Factory settings",
+    "Clear cache", "Boot animation", "Back",
 };
 
 static const char *const s_mycar_labels[UI_SETTINGS_MYCAR_COUNT] = {
-    "DIAL STYLE", "UNITS", "CENTER CARDS", "GENERAL", "ECO", "ECO HISTORY",
-    "BACK",
+    "Dial style", "Units", "Center cards", "General", "ECO", "ECO history", "Vehicle color",
+    "Back",
 };
 
 /* 我的座驾子项现在全部可用（Qt enable 全为 true） */
 static const bool s_mycar_enabled[UI_SETTINGS_MYCAR_COUNT] = {
-    true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true,
 };
 
 /* 单位页：里程 km/mile、温度 °C/°F、油耗 L/100km|km/L|mpg、压力 kPa|bar|PSI */
 static const settings_option_t s_mileage_options[] = {
-    {"KM", (uint8_t)CAR_UNIT_METRIC},
-    {"MILE", (uint8_t)CAR_UNIT_IMPERIAL},
+    {"km", (uint8_t)CAR_UNIT_METRIC},
+    {"Mile", (uint8_t)CAR_UNIT_IMPERIAL},
 };
 
 static const settings_option_t s_temp_options[] = {
@@ -150,8 +138,8 @@ static const settings_option_t s_fuel_options[] = {
 };
 
 static const settings_option_t s_pressure_options[] = {
-    {"KPa", (uint8_t)CAR_UNIT_METRIC},
-    {"Bar", (uint8_t)CAR_UNIT_IMPERIAL},
+    {"kPa", (uint8_t)CAR_UNIT_METRIC},
+    {"bar", (uint8_t)CAR_UNIT_IMPERIAL},
     {"PSI", (uint8_t)CAR_UNIT_THREE},
 };
 
@@ -170,21 +158,22 @@ static const settings_option_t s_pressure_options[] = {
 #define UNIT_ROW_COUNT 5U
 
 /*
+ * 超速预警值（Qt PageOverspeedSettings）：焦点 0~2 为百/十/个位，
+ * 3 为独立的确认行。OK 在数字位上只把焦点移到下一位，只有确认行才保存并返回；
+ * 上下键调整当前位的数值（Qt 上=sigBack 减一，下=sigNext 加一）。
+ */
+#define SPEED_WARN_FOCUS_CONFIRM 3U
+#define SPEED_WARN_FOCUS_COUNT 4U
+
+/*
  * 仪表风格：只列当前车型已迁移的可用样式（Qt PageMyCarStyle 按 currentCarId
  * 生成列表）。最多显示 8 条，Forester 当前只有 Style1。
  */
 #define STYLE_MAX 8U
 
-/* 中心卡片：下标与 s1_page_t 的注册顺序一致，值是 car_settings 的位 */
+/* 中心卡片：下标即 car_settings 的位号，与 s1_page_t 的卡片枚举顺序一致 */
 static const char *const s_card_labels[UI_SETTINGS_CARD_COUNT] = {
-    "NAV", "4X4-I", "TIRE", "CHASSIS", "ITINERARY", "SHORT TERM", "FUEL",
-    "ECO", "MUSIC", "CONNECT",
-};
-
-static const uint32_t s_card_bits[UI_SETTINGS_CARD_COUNT] = {
-    UINT32_C(1) << 0, UINT32_C(1) << 1, UINT32_C(1) << 2, UINT32_C(1) << 3,
-    UINT32_C(1) << 4, UINT32_C(1) << 5, UINT32_C(1) << 6, UINT32_C(1) << 7,
-    UINT32_C(1) << 8, UINT32_C(1) << 9,
+    "Nav", "Tire", "Short term", "Fuel", "Eco", "Connect",
 };
 
 /* 返回行在列表中的下标：当前车型风格项数 + 1 */
@@ -201,26 +190,26 @@ static uint8_t style_back(void)
 
 /* 信息选项：Qt 根分类里只有“行车信息”已迁移 */
 static const char *const s_info_labels[UI_SETTINGS_INFO_COUNT] = {
-    "DRIVING INFO", "BACK",
+    "Driving info", "Back",
 };
 
 /* 常规设置：行序与 Qt PageGeneralSettings.itemIndex 一致 */
 static const char *const s_routine_labels[UI_SETTINGS_ROUTINE_COUNT] = {
-    "DAY LIGHT ", "NIGHT LIGHT ", "SPEED LIMIT ", "SPEED WARN ", "BACK",
+    "Day light ", "Night light ", "Speed limit ", "Speed warn ", "Back",
 };
 
 /* 常用设置的选项定义见 models 目录；不在这里维护重复的文字数组。 */
 
 /* LightSettings：点灯灵敏度 4 项、灯光关闭延时 8 项 */
 static const char *const s_sensitivity_options[4] = {
-    "SLOW", "STANDARD", "FAST", "VERY FAST",
+    "Slow", "Standard", "Fast", "Very fast",
 };
 static const char *const s_light_delay_options[8] = {
-    "OFF", "30s", "45s", "60s", "90s", "120s", "150s", "180s",
+    "Off", "30s", "45s", "60s", "90s", "120s", "150s", "180s",
 };
 /* Qt DoorSetting.autolockkkkk 的 3 个选项 */
 static const char *const s_auto_lock_options[3] = {
-    "SPEED", "P SHIFT", "OFF",
+    "Speed", "P shift", "Off",
 };
 
 /* 通用列表引擎下各多选项的文案 ID（与上面的字面量数组一一对应） */
@@ -240,12 +229,12 @@ static const ui_settings_text_id_t s_auto_lock_text_ids[3] = {
 
 /* 保养设置主列表 */
 static const char *const s_service_labels[UI_SETTINGS_SERVICE_COUNT] = {
-    "OIL CHANGE", "TIRE CHANGE", "CUSTOM ITEM", "BACK",
+    "Oil change", "Tire change", "Custom item", "Back",
 };
 
 /* 保养子页（Qt PageOilChangeSetting 第一层） */
 static const char *const s_service_row_labels[UI_SETTINGS_SVC_COUNT] = {
-    "SET SERVICE KM", "REMAINING KM", "RESET", "BACK",
+    "Set service km", "Remaining km", "Reset", "Back",
 };
 
 /* 设置存储：由 main.c 注入（板端为持久设置，PC 为内存默认值） */
@@ -253,9 +242,6 @@ static car_settings_t *s_settings;
 
 /* 命令通道：板端由 main.c 注入 car_link_exec */
 static ui_settings_page_cmd_cb_t s_cmd_cb;
-
-/* 当前平均油耗（×10，Qt GlobalData.items.avgfuel），由 ui_app 每次 apply 注入 */
-static uint16_t s_eco_current_x10;
 
 /*
  * 驾驶辅助三项的 MCU 回读缓存。缺省 true 与 Qt 一致；
@@ -371,6 +357,21 @@ static lv_obj_t *make_label(lv_obj_t *parent, const char *text,
     return label;
 }
 
+/* 内描边避免焦点切换时改变文字布局，也能完整绘制在滚动列表边缘。 */
+static const lv_style_const_prop_t selection_props[] = {
+    LV_STYLE_CONST_RADIUS(8),
+    LV_STYLE_CONST_BG_COLOR(LV_COLOR_MAKE(0x1C, 0x51, 0x7A)),
+    LV_STYLE_CONST_BG_GRAD_COLOR(LV_COLOR_MAKE(0x10, 0x23, 0x39)),
+    LV_STYLE_CONST_BG_GRAD_DIR(LV_GRAD_DIR_HOR),
+    LV_STYLE_CONST_BG_OPA(LV_OPA_80),
+    LV_STYLE_CONST_OUTLINE_COLOR(LV_COLOR_MAKE(0x7B, 0xC5, 0xF2)),
+    LV_STYLE_CONST_OUTLINE_OPA(LV_OPA_80),
+    LV_STYLE_CONST_OUTLINE_WIDTH(1),
+    LV_STYLE_CONST_OUTLINE_PAD(-1),
+    LV_STYLE_CONST_PROPS_END
+};
+static LV_STYLE_CONST_INIT(selection_style, selection_props);
+
 /* 400 宽、行高 60 的列表行（Qt ButtonEx）：文字默认居中 */
 static lv_obj_t *make_row(lv_obj_t *parent, int32_t x, int32_t y, int32_t w,
                           int32_t h, const char *text)
@@ -380,6 +381,7 @@ static lv_obj_t *make_row(lv_obj_t *parent, int32_t x, int32_t y, int32_t w,
 
     lv_obj_set_pos(row, x, y);
     lv_obj_set_size(row, w, h);
+    lv_obj_add_style(row, &selection_style, LV_STATE_USER_1);
 
     label = make_label(row, text, UI_FONT_LG, UI_COLOR_WHITE);
     /* Qt settings rows use 26px. Keep one line inside the fixed row height. */
@@ -392,21 +394,23 @@ static lv_obj_t *make_row(lv_obj_t *parent, int32_t x, int32_t y, int32_t w,
     return row;
 }
 
-/* Qt ComSettingMenu：52×52，横排位置固定，没有卡片背景或透视位移。 */
+/* 五个分类图标均预留选中放大时的绘制空间。 */
 static void root_menu_create(ui_settings_page_t *page, uint8_t index)
 {
+    const int32_t margin = 8;
     lv_obj_t *item = ui_blank_container(page->root_bar);
-    lv_obj_set_size(item, 52, 52);
-    lv_obj_set_pos(item, 70 + 100 * (int32_t)index, 10);
+    lv_obj_set_size(item, 52 + 2 * margin, 52 + 2 * margin);
+    lv_obj_set_pos(item, 70 + 100 * (int32_t)index - margin, 10 - margin);
+    lv_obj_add_style(item, &selection_style, LV_STATE_USER_1);
 
     lv_obj_t *img = lv_image_create(item);
     lv_image_set_src(img, s_root_icons[index][0]);
-    lv_obj_align(img, LV_ALIGN_TOP_MID, 0, 0);
+    lv_obj_align(img, LV_ALIGN_TOP_MID, 0, margin);
 
     lv_obj_t *bar = ui_blank_container(item);
     lv_obj_set_size(bar, 46, 4);
-    lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, 0);
-    lv_obj_set_style_bg_color(bar, lv_color_hex(0xDC143C), 0);
+    lv_obj_align(bar, LV_ALIGN_BOTTOM_MID, 0, -margin);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(0x7BC5F2), 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     lv_obj_add_flag(bar, LV_OBJ_FLAG_HIDDEN);
     page->root_menu[index] = item;
@@ -475,6 +479,9 @@ static void eco_history_create(ui_settings_page_t *page)
 
     lv_obj_set_size(card, ECO_HIST_CHART_W, ECO_HIST_CHART_H);
     lv_obj_align(card, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_set_style_transform_scale(card, 230, 0); /* EcoavgShow.scale = 0.9 */
+    lv_obj_set_style_transform_pivot_x(card, LV_PCT(50), 0);
+    lv_obj_set_style_transform_pivot_y(card, LV_PCT(50), 0);
     lv_obj_set_style_bg_color(card, lv_color_hex(0x050A0F), 0);
     lv_obj_set_style_bg_opa(card, LV_OPA_80, 0);
     lv_obj_set_style_radius(card, 8, 0);
@@ -482,7 +489,7 @@ static void eco_history_create(ui_settings_page_t *page)
     lv_obj_set_style_border_opa(card, LV_OPA_20, 0);
     lv_obj_set_style_border_width(card, 1, 0);
 
-    lv_obj_set_pos(make_label(card, "l/100km", UI_FONT_SM, 0xAAAAAA), 15, 10);
+    lv_obj_set_pos(make_label(card, "l/100km", UI_TEXT(14), 0xAAAAAA), 15, 10);
 
     /* Y 轴刻度 + 横向参考线 */
     for(uint8_t i = 0U; i < 4U; ++i) {
@@ -490,13 +497,14 @@ static void eco_history_create(ui_settings_page_t *page)
         lv_obj_t *line;
 
         (void)snprintf(text, sizeof(text), "%d", (int)axis[i]);
-        tick = make_label(card, text, UI_FONT_SM, UI_COLOR_WHITE);
-        lv_obj_set_pos(tick, ECO_HIST_PLOT_X - 30,
-                       ECO_HIST_PLOT_Y + ECO_HIST_PLOT_H / 4 * (int32_t)i - 10);
+        int32_t y = ECO_HIST_PLOT_Y + ECO_HIST_PLOT_H * i / 3;
+        tick = make_label(card, text, UI_TEXT(16), UI_COLOR_WHITE);
+        lv_obj_set_width(tick, 35);
+        lv_obj_set_style_text_align(tick, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_set_pos(tick, 10, y);
 
         line = ui_blank_container(card);
-        lv_obj_set_pos(line, ECO_HIST_PLOT_X, ECO_HIST_PLOT_Y +
-                                                 ECO_HIST_PLOT_H / 4 * (int32_t)i);
+        lv_obj_set_pos(line, 55, y + 10);
         lv_obj_set_size(line, 420, 1);
         lv_obj_set_style_bg_color(line, lv_color_hex(UI_COLOR_WHITE), 0);
         lv_obj_set_style_bg_opa(line, LV_OPA_10, 0);
@@ -532,25 +540,34 @@ static void eco_history_create(ui_settings_page_t *page)
     lv_obj_set_style_bg_color(page->eco_hist_best_bar, lv_color_hex(ECO_HIST_GREEN), 0);
     lv_obj_set_style_bg_opa(page->eco_hist_best_bar, LV_OPA_90, 0);
 
-    /* 底部读数：左“当前”，右“最佳” */
-    lv_obj_set_pos(make_label(card, "CUR", UI_FONT_SM, UI_COLOR_WHITE), 70, 236);
-    page->eco_hist_cur_label = make_label(card, "0.0", UI_FONT_LG, UI_COLOR_WHITE);
-    lv_obj_set_pos(page->eco_hist_cur_label, 120, 228);
+    lv_obj_set_style_shadow_color(page->eco_hist_best_bar, lv_color_hex(ECO_HIST_GREEN), 0);
+    lv_obj_set_style_shadow_width(page->eco_hist_best_bar, 10, 0);
+    lv_obj_set_style_shadow_opa(page->eco_hist_best_bar, LV_OPA_20, 0);
 
-    {
-        lv_obj_t *best_title = make_label(card, "BEST", UI_FONT_SM, ECO_HIST_GREEN);
+    /* Keep each translated caption and its reading centered on the same row. */
+    lv_obj_t *current = ui_blank_container(card);
+    lv_obj_set_size(current, LV_SIZE_CONTENT, 60);
+    lv_obj_align(current, LV_ALIGN_BOTTOM_LEFT, 70, 0);
+    lv_obj_set_flex_flow(current, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(current, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(current, 15, 0);
+    make_label(current, "Cur", UI_TEXT(20), UI_COLOR_WHITE);
+    page->eco_hist_cur_label = make_label(current, "--", UI_TEXT_BOLD(36), UI_COLOR_WHITE);
 
-        lv_obj_align(best_title, LV_ALIGN_BOTTOM_RIGHT, -90, -28);
-    }
-    page->eco_hist_best_label = make_label(card, "0.0", UI_FONT_LG, ECO_HIST_GREEN);
-    lv_obj_align(page->eco_hist_best_label, LV_ALIGN_BOTTOM_RIGHT, -40, -22);
+    lv_obj_t *best = ui_blank_container(card);
+    lv_obj_set_size(best, LV_SIZE_CONTENT, 60);
+    lv_obj_align(best, LV_ALIGN_BOTTOM_RIGHT, -40, 0);
+    lv_obj_set_flex_flow(best, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(best, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(best, 10, 0);
+    make_label(best, "Best", UI_TEXT(18), ECO_HIST_GREEN);
+    page->eco_hist_best_label = make_label(best, "30.0", UI_TEXT_BOLD(28), ECO_HIST_GREEN);
 
     page->eco_hist_list = list;
 }
 
 /* ---------------- 样式应用 ---------------- */
 
-/* 行配色与 Qt ButtonEx / ItemOffline 一致 */
 static void row_style(lv_obj_t *row, bool selected, bool enabled)
 {
     lv_obj_t *label = lv_obj_get_child(row, 0);
@@ -560,11 +577,12 @@ static void row_style(lv_obj_t *row, bool selected, bool enabled)
         return;
     }
 
+    lv_obj_set_state(row, LV_STATE_USER_1, selected);
     if(!enabled) {
         color = COLOR_GRAY;
     }
     else if(selected) {
-        color = COLOR_YELLOW;
+        color = COLOR_SELECTED_TEXT;
     }
     else {
         color = UI_COLOR_WHITE;
@@ -592,7 +610,7 @@ static void row_style(lv_obj_t *row, bool selected, bool enabled)
 
 /*
  * Qt：selected = selectedIndex === i；进入子项（isOk）后图标仍保持选中。
- * 选中换蓝色图标、放大到 1.15 并显示红条；位置保持固定。
+ * 选中换蓝色图标、放大到 1.15 并显示高亮框及底部指示条。
  */
 static void root_style(ui_settings_page_t *page)
 {
@@ -604,6 +622,7 @@ static void root_style(ui_settings_page_t *page)
         lv_obj_t *img = lv_obj_get_child(item, 0);
         lv_obj_t *bar = lv_obj_get_child(item, 1);
         bool selected = (page->st.root_index == i);
+        lv_obj_set_state(item, LV_STATE_USER_1, selected);
 
         const char *src = s_root_icons[i][selected ? 1 : 0];
         if(!lv_image_get_src(img) || strcmp(lv_image_get_src(img), src) != 0)
@@ -658,27 +677,27 @@ static void unit_page_style(ui_settings_page_t *page)
         char text[32];
 
         if(i == UNIT_ROW_MILEAGE) {
-            (void)snprintf(text, sizeof(text), "MILEAGE: %s",
+            (void)snprintf(text, sizeof(text), "Mileage: %s",
                            option_label(s_mileage_options, MILEAGE_COUNT,
                                         s_settings->values.unit_mileage));
         }
         else if(i == UNIT_ROW_TEMP) {
-            (void)snprintf(text, sizeof(text), "TEMP: %s",
+            (void)snprintf(text, sizeof(text), "Temp: %s",
                            option_label(s_temp_options, TEMP_COUNT,
                                         s_settings->values.unit_temperature));
         }
         else if(i == UNIT_ROW_FUEL) {
-            (void)snprintf(text, sizeof(text), "FUEL: %s",
+            (void)snprintf(text, sizeof(text), "Fuel: %s",
                            option_label(s_fuel_options, FUEL_COUNT,
                                         s_settings->values.unit_fuel));
         }
         else if(i == UNIT_ROW_PRESSURE) {
-            (void)snprintf(text, sizeof(text), "PRESSURE: %s",
+            (void)snprintf(text, sizeof(text), "Pressure: %s",
                            option_label(s_pressure_options, PRESSURE_COUNT,
                                         s_settings->values.unit_pressure));
         }
         else {
-            (void)snprintf(text, sizeof(text), "CONFIRM");
+            (void)snprintf(text, sizeof(text), "Confirm");
         }
 
         ui_settings_label_set_text(label, text);
@@ -717,7 +736,7 @@ static void card_page_style(ui_settings_page_t *page)
             (page->st.card_index == i) ? COLOR_YELLOW : UI_COLOR_WHITE), 0);
         tick = lv_obj_get_child(box, 0);
         if(tick != NULL) {
-            bool on = (i < CARD_BACK) && ((mask & s_card_bits[i]) != 0U);
+            bool on = (i < CARD_BACK) && ((mask & (UINT32_C(1) << i)) != 0U);
             lv_obj_set_style_line_color(tick, lv_color_hex(
                 page->st.card_index == i ? COLOR_YELLOW : UI_COLOR_WHITE), 0);
 
@@ -741,7 +760,7 @@ static void switch_row_state(lv_obj_t *row, bool selected, bool on)
 
     row_style(row, selected, true);
     if(state != NULL) {
-        ui_settings_label_set_text(state, on ? "ON" : "OFF");
+        ui_settings_label_set_text(state, on ? "On" : "Off");
         lv_obj_set_style_text_color(
             state, lv_color_hex(on ? COLOR_YELLOW : UI_COLOR_WHITE), 0);
     }
@@ -780,6 +799,11 @@ static void speed_warn_page_style(ui_settings_page_t *page)
             lv_color_hex(page->st.speed_warn_digit_index == i
                              ? COLOR_YELLOW : UI_COLOR_WHITE), 0);
     }
+    if(page->speed_warn_ok_row != NULL) {
+        row_style(page->speed_warn_ok_row,
+                  page->st.speed_warn_digit_index == SPEED_WARN_FOCUS_CONFIRM,
+                  true);
+    }
 }
 
 static void drv_assist_page_style(ui_settings_page_t *page)
@@ -808,7 +832,7 @@ static void vehicle_page_style(ui_settings_page_t *page)
 static const char *const *select_options(uint8_t kind, uint8_t *count)
 {
     if(kind == UI_SETTINGS_SELECT_ANIMATION) {
-        static const char *const options[] = { "DEFAULT (CONFIG ONLY)", "ANIMATION 1 (CONFIG ONLY)" };
+        static const char *const options[] = { "Default (config only)", "Animation 1 (config only)" };
         *count = 2U;
         return options;
     }
@@ -859,7 +883,7 @@ static void select_page_style(ui_settings_page_t *page)
         label = lv_obj_get_child(page->select_rows[i], 0);
         mark = lv_obj_get_child(page->select_rows[i], 1);
         if(label != NULL) {
-            ui_settings_label_set_text(label, (i < count) ? options[i] : "BACK");
+            ui_settings_label_set_text(label, (i < count) ? options[i] : "Back");
         }
         row_style(page->select_rows[i], page->st.select_index == i, true);
         if(mark != NULL) {
@@ -985,12 +1009,21 @@ static void routine_page_style(ui_settings_page_t *page)
         }
         else if(i == UI_SETTINGS_ROUTINE_SPEED_WARN) {
             char text[16];
+            /* Qt 显示 SettingsMgr.speedLimitValue（本地持久值），0 = 未设置 */
+            uint8_t warn = 0U;
+
+            if(s_settings != NULL) {
+                warn = s_settings->values.speed_limit_value;
+            }
+            else if(s_speed_warn_valid) {
+                warn = page->speed_warn_kph;
+            }
 
             row_style(row, selected && limit, limit);
             if(state != NULL) {
-                if(s_speed_warn_valid) {
+                if(warn > 0U) {
                     (void)snprintf(text, sizeof(text), "%u km/h",
-                                   (unsigned)page->speed_warn_kph);
+                                   (unsigned)warn);
                 }
                 else {
                     (void)snprintf(text, sizeof(text), "-- km/h");
@@ -1026,17 +1059,13 @@ static void eco_history_bar_h(lv_obj_t *bar, uint16_t value_x10)
     h = (uint32_t)value_x10 * (uint32_t)UI_SETTINGS_ECO_HISTORY_BAR_H /
         CAR_SETTINGS_ECO_HISTORY_SCALE_X10;
 
-    /* 0 值时保留 1px，Qt 里 val=0 的柱子会完全不可见 */
-    if(h == 0U) {
-        h = 1U;
-    }
     lv_obj_set_height(bar, (int32_t)h);
 }
 
 static void eco_history_refresh(ui_settings_page_t *page)
 {
     char text[32];
-    uint16_t best = 0U;
+    uint16_t best = s_settings ? s_settings->values.eco_best_x10 : CAR_SETTINGS_ECO_HISTORY_SCALE_X10;
 
     if(page->eco_hist_list == NULL) {
         return;
@@ -1049,31 +1078,23 @@ static void eco_history_refresh(ui_settings_page_t *page)
         eco_history_bar_h(page->eco_hist_bars[i], value);
     }
 
-    /*
-     * 当前值：Qt currentAvg = GlobalData.items.avgfuel / 10.0（×10 直用）。
-     * 最佳值：Qt bestAvg 缺省 30.0，resetAllData 后重新取最小；
-     * 这里按“历史 4 条 + 当前值”非零项取最小，与 Qt 的更新时机一致。
-     */
-    if(s_settings != NULL) {
-        best = CAR_SETTINGS_ECO_HISTORY_SCALE_X10;
-        for(uint8_t i = 0U; i < UI_SETTINGS_ECO_HISTORY_SLOTS; ++i) {
-            uint16_t value = s_settings->values.eco_history_x10[i];
-
-            if(value != 0U && value < best) {
-                best = value;
-            }
-        }
-    }
-    if(s_eco_current_x10 != 0U && s_eco_current_x10 < best) {
-        best = s_eco_current_x10;
-    }
-
-    eco_history_bar_h(page->eco_hist_cur_bar, s_eco_current_x10);
+    uint16_t current = page->eco_current_x10;
+    bool show_current = page->eco_current_valid && current > 0U;
+    lv_obj_set_flag(page->eco_hist_cur_bar, LV_OBJ_FLAG_HIDDEN, !show_current);
+    eco_history_bar_h(page->eco_hist_cur_bar, show_current ? current : 0U);
     eco_history_bar_h(page->eco_hist_best_bar, best);
+    /* A zero-height item occupies no slot in the QML Row. */
+    lv_obj_set_x(page->eco_hist_best_bar, ECO_HIST_PLOT_X +
+                 UI_SETTINGS_ECO_HISTORY_SLOTS * (ECO_HIST_BAR_W + ECO_HIST_GAP) +
+                 1 + ECO_HIST_GAP + (show_current ? ECO_HIST_CUR_W + ECO_HIST_GAP : 0));
 
-    (void)snprintf(text, sizeof(text), "%u.%u",
-                   (unsigned)(s_eco_current_x10 / 10U),
-                   (unsigned)(s_eco_current_x10 % 10U));
+    if(page->eco_current_valid) {
+        (void)snprintf(text, sizeof(text), "%u.%u", (unsigned)(current / 10U),
+                       (unsigned)(current % 10U));
+    }
+    else {
+        (void)snprintf(text, sizeof(text), "--");
+    }
     ui_settings_label_set_text(page->eco_hist_cur_label, text);
     (void)snprintf(text, sizeof(text), "%u.%u",
                    (unsigned)(best / 10U), (unsigned)(best % 10U));
@@ -1157,15 +1178,33 @@ static void date_wheel_step_value(ui_settings_page_t *page, uint8_t col, int8_t 
     }
 }
 
-/* 月/日/时/分两位补零，年直接显示（Qt formatText） */
-static void date_wheel_cell_text(char *text, size_t size, const ui_settings_page_t *page,
-                                 uint8_t col, uint16_t value)
+static void date_roller_set_options(ui_settings_page_t *page, uint8_t col)
 {
-    if(col == 0U) {
-        (void)snprintf(text, size, "%u", (unsigned)(page->st.date_year_base + value));
+    /* Up to 60 two-digit entries or 31 years. */
+    char options[240];
+    size_t used = 0;
+    unsigned first = col == 0U ? page->st.date_year_base : (col == 1U || col == 2U);
+    for(unsigned i = 0; i < date_column_count(col); ++i) {
+        used += (size_t)snprintf(options + used, sizeof(options) - used,
+                                 "%s%02u", i ? "\n" : "", first + i);
     }
-    else {
-        (void)snprintf(text, size, "%02u", (unsigned)value);
+    lv_roller_set_options(page->date_wheel_cols[col], options,
+                          col == 0U ? LV_ROLLER_MODE_NORMAL : LV_ROLLER_MODE_INFINITE);
+}
+
+static void date_roller_changed(lv_event_t *event)
+{
+    ui_settings_page_t *page = lv_event_get_user_data(event);
+    lv_obj_t *roller = lv_event_get_current_target(event);
+    for(uint8_t col = 0; col < 5U; ++col) {
+        if(page->date_wheel_cols[col] != roller) continue;
+        page->st.date_item = 0;
+        page->st.date_focus = col;
+        page->st.date_child_back = false;
+        page->st.date_values[col] = (uint16_t)lv_roller_get_selected(roller);
+        if(col <= 2U) date_day_clamp(page);
+        ui_settings_page_apply(page);
+        return;
     }
 }
 
@@ -1177,14 +1216,14 @@ static void date_wheel_scale_cb(void *var, int32_t value)
 
 /*
  * Qt PageDateSettings：dateTimeItem 的 NumberAnimation
- * running: instrumentMode && itemIndex === 0，400ms easeInOutQuad，scale 0.8→1。
+ * running: itemIndex === 0，400ms easeInOutQuad，scale 0.8→1。
  * 每次进入滚轮行都从 0.8 重新播放。
  */
 static void date_wheel_animate(ui_settings_page_t *page)
 {
     lv_anim_t a;
 
-    if(page->date_wheel_group == NULL || page->time_source != 2U) {
+    if(page->date_wheel_group == NULL) {
         return;
     }
 
@@ -1200,97 +1239,27 @@ static void date_wheel_animate(ui_settings_page_t *page)
 
 static void date_wheel_refresh(ui_settings_page_t *page)
 {
-    char text[32];
     uint8_t focus = page->st.date_focus;
-    uint8_t item = page->st.date_item;
-    bool wheel_on = page->time_source == 2U;
-
-    /* Qt dateTimeItem/timeFormatItem.visible：非仪表时间源整块隐藏 */
-    if(wheel_on) {
-        lv_obj_remove_flag(page->date_wheel_box, LV_OBJ_FLAG_HIDDEN);
-        for(uint8_t col = 0U; col < 5U; ++col) {
-            lv_obj_remove_flag(page->date_wheel_cols[col], LV_OBJ_FLAG_HIDDEN);
-        }
-        lv_obj_remove_flag(page->date_wheel_confirm, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(page->date_wheel_format, LV_OBJ_FLAG_HIDDEN);
-    }
-    else {
-        lv_obj_add_flag(page->date_wheel_box, LV_OBJ_FLAG_HIDDEN);
-        for(uint8_t col = 0U; col < 5U; ++col) {
-            lv_obj_add_flag(page->date_wheel_cols[col], LV_OBJ_FLAG_HIDDEN);
-        }
-        lv_obj_add_flag(page->date_wheel_confirm, LV_OBJ_FLAG_HIDDEN);
-        focus = NONE;
-    }
-
-    for(uint8_t col = 0U; col < 5U; ++col) {
-        uint16_t count = date_column_count(col);
+    for(uint8_t col = 0; col < 5U; ++col) {
+        lv_obj_t *roller = page->date_wheel_cols[col];
         uint16_t value = page->st.date_values[col];
-
-        if(value >= count) {
-            value = (uint16_t)(count - 1U);
-        }
-        for(uint8_t cell = 0U; cell < 3U; ++cell) {
-            int32_t offset = (int32_t)cell - 1; /* 上/当前/下 */
-            int32_t raw = (int32_t)value + offset;
-            uint32_t color = UI_COLOR_WHITE;
-
-            if(col == 0U && (raw < 0 || raw >= (int32_t)count)) {
-                ui_settings_label_set_text(page->date_wheel_cells[col][cell], "");
-                continue;
-            }
-            raw = ((raw % (int32_t)count) + (int32_t)count) % (int32_t)count;
-            /* 月/日草稿为 0 基索引，显示时 +1 还原真实月份/日期 */
-            date_wheel_cell_text(text, sizeof(text), page, col,
-                                 (uint16_t)(col == 1U || col == 2U ? raw + 1 : raw));
-            ui_settings_label_set_text(page->date_wheel_cells[col][cell], text);
-            if(offset != 0) {
-                color = DATE_REF_GRAY;
-            }
-            else if(focus == col) {
-                /* Qt：光标所在列（且滚轮项选中）显示红色 */
-                color = UI_COLOR_RED;
-            }
-            lv_obj_set_style_text_color(page->date_wheel_cells[col][cell],
-                                        lv_color_hex(color), 0);
-        }
+        lv_obj_set_style_text_color(roller, lv_color_hex(focus == col ? UI_COLOR_RED : UI_COLOR_WHITE),
+                                    LV_PART_SELECTED);
+        if(lv_roller_get_selected(roller) != value)
+            lv_roller_set_selected(roller, value, focus == col ? LV_ANIM_ON : LV_ANIM_OFF);
     }
-
-    row_style(page->date_wheel_confirm, item == 0U && focus == 5U, wheel_on);
-
-    if(wheel_on) {
-        bool valid = page->date_units.valid;
-
-        (void)snprintf(text, sizeof(text), "TIME FORMAT: %s",
-                       valid ? (page->date_units.hour24 ? "24h" : "12h") : "---");
-        ui_settings_label_set_text(lv_obj_get_child(page->date_wheel_format, 0), text);
-        row_style(page->date_wheel_format, item == 1U, valid);
-    }
-    else {
-        /* Qt 非仪表模式首行提示 Text：“请在音响里操作”，不可选 */
-        ui_settings_label_set_text(lv_obj_get_child(page->date_wheel_format, 0),
-                          "OPERATE ON AUDIO UNIT");
-        row_style(page->date_wheel_format, false, false);
-    }
-    (void)snprintf(text, sizeof(text), "TIME SOURCE: %s",
-                   page->time_source == 1U ? "CENTRAL" :
-                   page->time_source == 2U ? "INSTRUMENT" : "UNKNOWN");
-    ui_settings_label_set_text(lv_obj_get_child(page->date_wheel_source, 0), text);
-    /* 非仪表行号：0=时间源、1=返回（Qt sourceIndex/backIndex） */
-    row_style(page->date_wheel_source, item == (wheel_on ? 2U : 0U),
-              page->time_source != 0U);
-    row_style(page->date_wheel_back, item == (wheel_on ? 3U : 1U), true);
+    row_style(page->date_wheel_confirm, focus == 5U, true);
+    row_style(page->date_wheel_back, page->st.date_item == 1U, true);
 }
 
-/*
- * 滚轮两套布局（Qt instrumentMode）：
- *   timeSource=2 → 110 高滚轮条 + 确认 + 时间制式 + 时间源 + 返回；
- *   其它（中控供时/未知）→ “请在音响里操作” + 时间源 + 返回。
- */
+static void date_action_clicked(lv_event_t *event);
+
 static void date_wheel_create(ui_settings_page_t *page)
 {
-    static const int32_t col_x[5] = DATE_WHEEL_COL_X;
-    static const int32_t col_w[5] = DATE_WHEEL_COL_W;
+    /* Centers from PageDateSettings.qml, with separate touch areas for each column. */
+    static const int32_t center_x[] = {137, 237, 294, 361, 439};
+    static const int32_t width[] = {120, 56, 56, 72, 58};
+    const lv_font_t *font = UI_TEXT_BOLD(26);
     lv_obj_t *list = make_list(page->body);
 
     page->date_wheel_list = list;
@@ -1301,49 +1270,43 @@ static void date_wheel_create(ui_settings_page_t *page)
     lv_obj_set_pos(page->date_wheel_group, DATE_WHEEL_X, DATE_WHEEL_GROUP_Y);
     lv_obj_set_size(page->date_wheel_group, DATE_WHEEL_W, DATE_WHEEL_H);
 
-    page->date_wheel_box = ui_blank_container(page->date_wheel_group);
-    lv_obj_set_pos(page->date_wheel_box, (DATE_WHEEL_W - DATE_WHEEL_BOX_W) / 2,
-                   (DATE_WHEEL_H - DATE_WHEEL_BOX_H) / 2);
-    lv_obj_set_size(page->date_wheel_box, DATE_WHEEL_BOX_W, DATE_WHEEL_BOX_H);
-    lv_obj_set_style_bg_color(page->date_wheel_box, lv_color_hex(0x101010), 0);
-    lv_obj_set_style_bg_opa(page->date_wheel_box, LV_OPA_80, 0);
-    lv_obj_set_style_radius(page->date_wheel_box, 10, 0);
-    lv_obj_set_style_border_width(page->date_wheel_box, 0, 0);
+    lv_obj_t *background = lv_image_create(page->date_wheel_group);
+    lv_image_set_src(background, UI_IMG("settings/tumbler_black_bg.png"));
+    lv_obj_set_size(background, 419, 99);
+    lv_image_set_inner_align(background, LV_IMAGE_ALIGN_STRETCH);
+    lv_obj_center(background);
 
-    for(uint8_t col = 0U; col < 5U; ++col) {
-        page->date_wheel_cols[col] = ui_blank_container(page->date_wheel_group);
-        lv_obj_set_pos(page->date_wheel_cols[col], col_x[col], 0);
-        lv_obj_set_size(page->date_wheel_cols[col], col_w[col], DATE_WHEEL_H);
-        for(uint8_t cell = 0U; cell < 3U; ++cell) {
-            lv_obj_t *label = make_label(page->date_wheel_cols[col], "", UI_FONT_LG,
-                                         UI_COLOR_WHITE);
-
-            lv_obj_set_width(label, col_w[col]);
-            lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-            lv_obj_set_pos(label, 0, (int32_t)cell * DATE_WHEEL_CELL_H +
-                                        (DATE_WHEEL_CELL_H -
-                                         lv_font_get_line_height(UI_FONT_LG)) / 2);
-            page->date_wheel_cells[col][cell] = label;
-        }
+    for(uint8_t col = 0; col < 5U; ++col) {
+        lv_obj_t *roller = lv_roller_create(page->date_wheel_group);
+        page->date_wheel_cols[col] = roller;
+        lv_obj_remove_style_all(roller);
+        lv_obj_set_style_text_font(roller, font, LV_PART_MAIN);
+        lv_obj_set_style_text_font(roller, font, LV_PART_SELECTED);
+        lv_obj_set_style_text_align(roller, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_obj_set_style_text_color(roller, lv_color_hex(UI_COLOR_WHITE), LV_PART_MAIN);
+        lv_obj_set_style_text_line_space(roller, DATE_WHEEL_CELL_H - lv_font_get_line_height(font), LV_PART_MAIN);
+        lv_obj_set_style_anim_duration(roller, 150, LV_PART_MAIN);
+        if(col != 0U) date_roller_set_options(page, col);
+        lv_obj_set_size(roller, width[col], DATE_WHEEL_H);
+        lv_obj_set_pos(roller, center_x[col] - width[col] / 2, 0);
+        lv_obj_add_event_cb(roller, date_roller_changed, LV_EVENT_VALUE_CHANGED, page);
     }
 
-    page->date_wheel_confirm = make_row(list,
-        DATE_WHEEL_X + DATE_WHEEL_W - DATE_WHEEL_CONFIRM_W,
-        DATE_WHEEL_GROUP_Y + (DATE_WHEEL_H - DATE_WHEEL_CELL_H) / 2, DATE_WHEEL_CONFIRM_W,
-        DATE_WHEEL_CELL_H, "CONFIRM");
+    page->date_wheel_confirm = make_row(page->date_wheel_group,
+        DATE_WHEEL_W - 56, (DATE_WHEEL_H - DATE_WHEEL_CELL_H) / 2, 56,
+        DATE_WHEEL_CELL_H, "Confirm");
 
-    /* 时间制式 / 时间源 / 返回：与滚轮同宽、58 高（返回行 Qt y:-20） */
-    page->date_wheel_rows[0] = make_row(list, DATE_WHEEL_X, 176, DATE_WHEEL_W,
-                                        DATE_WHEEL_ROW_H, "");
-    page->date_wheel_rows[1] = make_row(list, DATE_WHEEL_X, 236, DATE_WHEEL_W,
-                                        DATE_WHEEL_ROW_H, "");
-    page->date_wheel_rows[2] = make_row(list, DATE_WHEEL_X, 296, DATE_WHEEL_W,
-                                        DATE_WHEEL_ROW_H, "BACK");
-    page->date_wheel_format = page->date_wheel_rows[0];
-    page->date_wheel_source = page->date_wheel_rows[1];
-    page->date_wheel_back = page->date_wheel_rows[2];
+    lv_obj_set_style_text_font(lv_obj_get_child(page->date_wheel_confirm, 0), UI_TEXT_BOLD(18), 0);
+
+    page->date_wheel_back = make_row(list, DATE_WHEEL_X, DATE_WHEEL_GROUP_Y + DATE_WHEEL_H,
+                                     DATE_WHEEL_W, DATE_WHEEL_ROW_H, "Back");
+    lv_obj_add_flag(page->date_wheel_confirm, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(page->date_wheel_confirm, date_action_clicked, LV_EVENT_CLICKED, page);
+    lv_obj_add_flag(page->date_wheel_back, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(page->date_wheel_back, date_action_clicked, LV_EVENT_CLICKED, page);
 }
 
+#include "ui_settings_color.inc"
 #include "ui_settings_password.inc"
 #include "ui_settings_factory.inc"
 
@@ -1362,15 +1325,15 @@ static bool feature_selection_enabled(const ui_settings_state_t *st)
 }
 static void connect_rows_render(ui_settings_page_t *page, uint8_t select_index)
 {
-    static const char *const modes[] = {"ANDROID AUTO", "APPLE CARPLAY", "HICAR"};
+    static const char *const modes[] = {"Android Auto", "Apple CarPlay", "HiCar"};
     lv_obj_remove_flag(page->date_list, LV_OBJ_FLAG_HIDDEN);
     for(unsigned i = 0; i < 9; ++i) {
         if(i >= 4) lv_obj_add_flag(page->date_rows[i], LV_OBJ_FLAG_HIDDEN);
         else {
             lv_obj_remove_flag(page->date_rows[i], LV_OBJ_FLAG_HIDDEN);
-            const char *text = i == 0 ? (s_settings && s_settings->values.connect_enabled ? "ENABLE: ON (CONFIG ONLY)" : "ENABLE: OFF") :
+            const char *text = i == 0 ? (s_settings && s_settings->values.connect_enabled ? "Enable: on (config only)" : "Enable: off") :
                 i == 1 ? modes[s_settings && s_settings->values.connect_mode <= 2U ? s_settings->values.connect_mode : 0U] :
-                i == 2 ? "CONFIRM / BACK" : page->connect_name;
+                i == 2 ? "Confirm / back" : page->connect_name;
             ui_settings_label_set_text(lv_obj_get_child(page->date_rows[i], 0), text);
             row_style(page->date_rows[i], select_index == i, true);
         }
@@ -1420,19 +1383,25 @@ static void view_sync(ui_settings_page_t *page)
        (page->st.view == UI_SETTINGS_VIEW_ROOT && page->shown_root != page->st.root_index)) {
         for(uint8_t i = 0U; i < 27U; ++i)
             lv_obj_add_flag(lists[i], LV_OBJ_FLAG_HIDDEN);
+        if(page->color_list) lv_obj_add_flag(page->color_list, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(page->speed_warn_list, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(page->date_list, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(page->date_wheel_list, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(page->password_list, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(page->factory_list, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(page->logo_dialog, LV_OBJ_FLAG_HIDDEN);
         page->view_ready = true;
         page->shown_view = page->st.view;
         page->shown_root = page->st.root_index;
     }
     switch(page->st.view) {
     case UI_SETTINGS_VIEW_FACTORY_PASSWORD:
-        title = "FACTORY SETTINGS";
+        title = "Factory settings";
         password_render(page);
+        break;
+    case UI_SETTINGS_VIEW_FACTORY_LOGO:
+        title = "Factory settings";
+        logo_render(page);
         break;
     case UI_SETTINGS_VIEW_LANGUAGE:
     case UI_SETTINGS_VIEW_FACTORY:
@@ -1440,26 +1409,26 @@ static void view_sync(ui_settings_page_t *page)
     case UI_SETTINGS_VIEW_FACTORY_ODO:
     case UI_SETTINGS_VIEW_FACTORY_TANK:
     case UI_SETTINGS_VIEW_FACTORY_MODEL:
-        title = page->st.view == UI_SETTINGS_VIEW_LANGUAGE ? "LANGUAGE" :
-            !s_cmd_cb ? "PLATFORM UNAVAILABLE" : "FACTORY SETTINGS";
+        title = page->st.view == UI_SETTINGS_VIEW_LANGUAGE ? "Language" :
+            !s_cmd_cb ? "Platform unavailable" : "Factory settings";
         factory_render(page);
         break;
     case UI_SETTINGS_VIEW_CLEAR_LOG: {
         unsigned status = cleanup_status();
         page->shown_cleanup_status = status;
-        const char *message = status == CAR_LOG_CLEANUP_RUNNING ? "CLEANING LOGS..." :
-            status == CAR_LOG_CLEANUP_DONE ? "LOGS CLEARED" :
-            status == CAR_LOG_CLEANUP_FAILED ? "FAILED / PARTIAL CLEANUP" :
-            status == CAR_LOG_CLEANUP_UNAVAILABLE ? "PLATFORM UNAVAILABLE" : "LOG DIRECTORY CONTENTS ONLY";
-        title = "CLEAR LOGS";
+        const char *message = status == CAR_LOG_CLEANUP_RUNNING ? "Cleaning logs..." :
+            status == CAR_LOG_CLEANUP_DONE ? "Logs cleared" :
+            status == CAR_LOG_CLEANUP_FAILED ? "Failed / partial cleanup" :
+            status == CAR_LOG_CLEANUP_UNAVAILABLE ? "Platform unavailable" : "Log directory contents only";
+        title = "Clear logs";
         lv_obj_remove_flag(page->date_list, LV_OBJ_FLAG_HIDDEN);
         for(unsigned i = 0; i < 9; ++i) {
             if(i >= 4) lv_obj_add_flag(page->date_rows[i], LV_OBJ_FLAG_HIDDEN);
             else {
                 lv_obj_remove_flag(page->date_rows[i], LV_OBJ_FLAG_HIDDEN);
                 ui_settings_label_set_text(lv_obj_get_child(page->date_rows[i], 0),
-                    i == 0 ? "CONFIRM CLEAR LOGS" : i == 1 ? "CANCEL / BACK" :
-                    i == 2 ? message : "CONFIG / RESOURCES / MD5 KEPT");
+                    i == 0 ? "Confirm clear logs" : i == 1 ? "Cancel / back" :
+                    i == 2 ? message : "Config / resources / MD5 kept");
                 row_style(page->date_rows[i], page->st.date_index == i,
                     i == 1 || (i == 0 && status != CAR_LOG_CLEANUP_RUNNING && status != CAR_LOG_CLEANUP_UNAVAILABLE));
             }
@@ -1467,12 +1436,12 @@ static void view_sync(ui_settings_page_t *page)
         break;
     }
     case UI_SETTINGS_VIEW_CONNECT:
-        title = "CONNECT: SDK UNAVAILABLE";
+        title = "Connect: SDK unavailable";
         connect_rows_render(page, page->st.date_index);
         break;
     case UI_SETTINGS_VIEW_DATE:
         /* Qt CentralTemplate.title：“时间设置” */
-        title = "TIME SETTINGS";
+        title = "Time settings";
         lv_obj_remove_flag(page->date_wheel_list, LV_OBJ_FLAG_HIDDEN);
         date_wheel_refresh(page);
         break;
@@ -1480,34 +1449,40 @@ static void view_sync(ui_settings_page_t *page)
         lv_obj_remove_flag(page->system_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_VERSION:
-        title = "VERSION INFO";
+        title = "Version info";
         lv_obj_remove_flag(page->version_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_MY_CAR:
         lv_obj_remove_flag(page->mycar_list, LV_OBJ_FLAG_HIDDEN);
         break;
+    case UI_SETTINGS_VIEW_CAR_COLOR:
+        title = "Vehicle color";
+        if(!page->color_list) color_page_create(page);
+        lv_obj_remove_flag(page->color_list, LV_OBJ_FLAG_HIDDEN);
+        color_page_render(page);
+        break;
     case UI_SETTINGS_VIEW_STYLE:
-        title = "DIAL STYLE";
+        title = "Dial style";
         lv_obj_remove_flag(page->style_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_UNIT:
-        title = "UNITS";
+        title = "Units";
         lv_obj_remove_flag(page->unit_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_CENTER_CARDS:
-        title = "CENTER CARDS";
+        title = "Center cards";
         lv_obj_remove_flag(page->card_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_DRIVING_INFO:
-        title = "DRIVING INFO";
+        title = "Driving info";
         lv_obj_remove_flag(page->drv_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_ROUTINE:
-        title = "GENERAL SETTINGS";
+        title = "General settings";
         lv_obj_remove_flag(page->routine_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_ECO:
-        title = "ECO SETTINGS";
+        title = "ECO settings";
         lv_obj_remove_flag(page->eco_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_ECO_HISTORY:
@@ -1515,77 +1490,77 @@ static void view_sync(ui_settings_page_t *page)
         lv_obj_remove_flag(page->eco_hist_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_TRIP_STATS:
-        title = "ITINERARY";
+        title = "Itinerary";
         lv_obj_remove_flag(page->trip_stats_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_ITINERARY_ASSIST:
-        title = "DRIVER ASSIST";
+        title = "Driver assist";
         lv_obj_remove_flag(page->assist_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_DRIVING_ASSIST:
-        title = "DRIVING ASSIST";
+        title = "Driving assist";
         lv_obj_remove_flag(page->drv_assist_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_EPS:
-        title = "ELECTRIC POWER STEERING";
+        title = "Electric power steering";
         lv_obj_remove_flag(page->eps_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_PARKING:
-        title = "PARKING ASSIST";
+        title = "Parking assist";
         lv_obj_remove_flag(page->parking_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_CHASSIS:
-        title = "CHASSIS CONTROL";
+        title = "Chassis control";
         lv_obj_remove_flag(page->chassis_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_SPEED_WARN:
-        title = "SPEED WARNING";
+        title = "Speed warning";
         lv_obj_remove_flag(page->speed_warn_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_VEHICLE:
-        title = "VEHICLE SETTINGS";
+        title = "Vehicle settings";
         lv_obj_remove_flag(page->vehicle_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_LIGHT:
-        title = "LIGHT SETTINGS";
+        title = "Light settings";
         lv_obj_remove_flag(page->light_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_DOOR:
-        title = "DOOR SETTINGS";
+        title = "Door settings";
         lv_obj_remove_flag(page->door_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_TURN:
-        title = "TURN LIGHT";
+        title = "Turn light";
         lv_obj_remove_flag(page->turn_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_WIPER:
-        title = "WIPER";
+        title = "Wiper";
         lv_obj_remove_flag(page->wiper_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_SERVICE:
-        title = "MAINTENANCE";
+        title = "Maintenance";
         lv_obj_remove_flag(page->service_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_SERVICE_ITEM:
-        title = "MAINTENANCE";
+        title = "Maintenance";
         lv_obj_remove_flag(page->service_item_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_SERVICE_EDIT:
-        title = "MAINTENANCE";
+        title = "Maintenance";
         lv_obj_remove_flag(page->service_edit_list, LV_OBJ_FLAG_HIDDEN);
         break;
     case UI_SETTINGS_VIEW_SELECT:
         if(page->st.select_kind == UI_SETTINGS_SELECT_SENSITIVITY) {
-            title = "LIGHT SENSITIVITY";
+            title = "Light sensitivity";
         }
         else if(page->st.select_kind == UI_SETTINGS_SELECT_DELAY) {
-            title = "LIGHT OFF DELAY";
+            title = "Light off delay";
         }
         else if(page->st.select_kind == UI_SETTINGS_SELECT_ANIMATION) {
-            title = "BOOT ANIMATION - PLAYER UNAVAILABLE";
+            title = "Boot animation - player unavailable";
         }
         else {
-            title = "AUTO DOOR LOCK";
+            title = "Auto door lock";
         }
         lv_obj_remove_flag(page->select_list, LV_OBJ_FLAG_HIDDEN);
         break;
@@ -1976,7 +1951,7 @@ static void toggle_card(ui_settings_page_t *page)
         return;
     }
 
-    mask = s_settings->values.center_card_mask ^ s_card_bits[page->st.card_index];
+    mask = s_settings->values.center_card_mask ^ (UINT32_C(1) << page->st.card_index);
     (void)car_settings_set_center_card_mask(s_settings, mask);
 }
 
@@ -2065,6 +2040,10 @@ bool ui_settings_page_back(ui_settings_page_t *page)
     st = &page->st;
 
     switch(st->view) {
+    case UI_SETTINGS_VIEW_FACTORY_LOGO:
+        if(st->logo_state == UI_LOGO_UPDATING) return true;
+        st->view = UI_SETTINGS_VIEW_FACTORY;
+        break;
     case UI_SETTINGS_VIEW_FACTORY_FEATURES:
     case UI_SETTINGS_VIEW_FACTORY_ODO:
     case UI_SETTINGS_VIEW_FACTORY_TANK:
@@ -2187,6 +2166,7 @@ bool ui_settings_page_back(ui_settings_page_t *page)
     case UI_SETTINGS_VIEW_SPEED_WARN:
         st->view = UI_SETTINGS_VIEW_ROUTINE;
         break;
+    case UI_SETTINGS_VIEW_CAR_COLOR:
     case UI_SETTINGS_VIEW_STYLE:
     case UI_SETTINGS_VIEW_UNIT:
     case UI_SETTINGS_VIEW_CENTER_CARDS:
@@ -2296,6 +2276,10 @@ static bool mycar_open(ui_settings_page_t *page)
     if(st->mycar_index == UI_SETTINGS_MYCAR_STYLE) {
         style_index_from_settings(page);
         st->view = UI_SETTINGS_VIEW_STYLE;
+    }
+    else if(st->mycar_index == UI_SETTINGS_MYCAR_COLOR) {
+        st->color_row = 0;
+        st->view = UI_SETTINGS_VIEW_CAR_COLOR;
     }
     else if(st->mycar_index == UI_SETTINGS_MYCAR_UNIT) {
         st->unit_index = NONE;
@@ -2677,15 +2661,10 @@ static void system_style(ui_settings_page_t *page)
     char text[48];
     const car_clock_t *clock = &page->date_clock;
 
-    /* Qt ItemDetails：datetime 行 desc 显示 YYYY.M.D HH:MM / HH:MM / --.-- */
-    if(clock->valid && page->time_source == 2U) {
+    if(clock->valid) {
         (void)snprintf(text, sizeof(text), "%u.%u.%u %02u:%02u", (unsigned)clock->year,
                        (unsigned)clock->month, (unsigned)clock->day,
                        (unsigned)clock->hour, (unsigned)clock->minute);
-    }
-    else if(clock->valid && page->time_source == 1U) {
-        (void)snprintf(text, sizeof(text), "%02u:%02u", (unsigned)clock->hour,
-                       (unsigned)clock->minute);
     }
     else {
         (void)strcpy(text, "--.--");
@@ -2696,13 +2675,13 @@ static void system_style(ui_settings_page_t *page)
                       language == 0U ? "简体中文" : language_names[language < 19U ? language : 1U]);
     unsigned animation = s_settings ? s_settings->values.animation_style : 0U;
     ui_settings_label_set_text(lv_obj_get_child(page->system_rows[5], 1),
-                      animation == 2U ? "OFF" : animation == 1U ? "ANIMATION 1" : "DEFAULT");
+                      animation == 2U ? "Off" : animation == 1U ? "Animation 1" : "Default");
 
     for(uint8_t i = 0U; i < UI_SETTINGS_SYSTEM_COUNT; ++i) {
         row_style(page->system_rows[i], page->st.system_index == i,
                   true);
         lv_obj_t *summary = lv_obj_get_child(page->system_rows[i], 1);
-        lv_color_t color = lv_color_hex(page->st.system_index == i ? COLOR_YELLOW : UI_COLOR_WHITE);
+        lv_color_t color = lv_color_hex(page->st.system_index == i ? COLOR_SELECTED_TEXT : UI_COLOR_WHITE);
         if(summary && lv_color_to_u32(lv_obj_get_style_text_color(summary, 0)) != lv_color_to_u32(color))
             lv_obj_set_style_text_color(summary, color, 0);
     }
@@ -2724,11 +2703,6 @@ static void system_step(ui_settings_state_t *st, int8_t step)
     st->system_index = index;
 }
 
-/*
- * 进入日期时间页（Qt PageDateSettings.Component.onCompleted +
- * SettingsMgr.onTimeSourceChanged）：时间源=仪表时初始化 5 列滚轮草稿，
- * 光标停在时间源行；其它时间源只有时间源/返回两项，光标停在第一项。
- */
 static void date_page_enter(ui_settings_page_t *page)
 {
     ui_settings_state_t *st = &page->st;
@@ -2743,10 +2717,10 @@ static void date_page_enter(ui_settings_page_t *page)
     st->date_values[3] = page->date_clock.valid ? page->date_clock.hour : 0U;
     st->date_values[4] = page->date_clock.valid ? page->date_clock.minute : 0U;
     date_wheel_reset(page, st->date_values[0]);
+    if(page->date_wheel_cols[0]) date_roller_set_options(page, 0);
     st->date_values[0] = (uint16_t)(st->date_values[0] - st->date_year_base);
     date_day_clamp(page);
-    /* Qt sourceIndex：仪表模式为 2；否则为 0（首项） */
-    st->date_item = page->time_source == 2U ? 2U : 0U;
+    st->date_item = 0U;
 }
 
 static bool handle_system_key(ui_settings_page_t *page, uint8_t code)
@@ -3044,13 +3018,62 @@ static bool handle_driving_info_key(ui_settings_page_t *page, uint8_t code)
 /* 常规设置：上下循环 5 项；OK 对亮度步进、对超速开关取反 */
 static void speed_warn_open(ui_settings_page_t *page)
 {
+    /* Qt 用 SettingsMgr.speedLimitValue 作为滚轮初值（本地持久值） */
     uint8_t speed = page->speed_warn_kph;
+
+    if(s_settings != NULL) {
+        speed = s_settings->values.speed_limit_value;
+    }
 
     page->st.speed_warn_digits[0] = (uint8_t)(speed / 100U);
     page->st.speed_warn_digits[1] = (uint8_t)((speed / 10U) % 10U);
     page->st.speed_warn_digits[2] = (uint8_t)(speed % 10U);
     page->st.speed_warn_digit_index = 0U;
     page->st.view = UI_SETTINGS_VIEW_SPEED_WARN;
+}
+
+/* Qt okTumblerIndex / backTumblerIndex：位数进位/退位，越界回到另一端 */
+static void speed_warn_digit_step(ui_settings_state_t *st, uint8_t index,
+                                  int8_t step)
+{
+    uint8_t max = (index == 0U) ? 2U : 9U;
+    uint8_t *digit = &st->speed_warn_digits[index];
+
+    if(index == 1U && st->speed_warn_digits[0] == 2U) {
+        max = 5U;
+    }
+    if(step > 0) {
+        *digit = (*digit >= max) ? 0U : (uint8_t)(*digit + 1U);
+    }
+    else {
+        *digit = (*digit == 0U) ? max : (uint8_t)(*digit - 1U);
+    }
+    if(index == 0U && st->speed_warn_digits[0] == 2U &&
+       st->speed_warn_digits[1] > 5U) {
+        st->speed_warn_digits[1] = 5U;
+    }
+}
+
+/* 确认行：本地持久化 + 下发 0x37，然后退回常规设置 */
+static void speed_warn_confirm(ui_settings_page_t *page)
+{
+    ui_settings_state_t *st = &page->st;
+    uint16_t total = (uint16_t)(st->speed_warn_digits[0] * 100U +
+                                st->speed_warn_digits[1] * 10U +
+                                st->speed_warn_digits[2]);
+    uint8_t speed = (total > UINT8_MAX) ? UINT8_MAX : (uint8_t)total;
+    car_cmd_t cmd;
+
+    if(s_settings != NULL) {
+        (void)car_settings_set_speed_limit_value(s_settings, speed);
+    }
+    page->speed_warn_kph = speed;
+    s_speed_warn_valid = true;
+    if(s_cmd_cb != NULL && car_cmd_set_speed_warning(&cmd, 1U, speed)) {
+        s_cmd_cb(&cmd);
+    }
+    st->speed_warn_digit_index = 0U;
+    st->view = UI_SETTINGS_VIEW_ROUTINE;
 }
 
 static bool handle_speed_warn_key(ui_settings_page_t *page, uint8_t code)
@@ -3060,51 +3083,33 @@ static bool handle_speed_warn_key(ui_settings_page_t *page, uint8_t code)
 
     switch(code) {
     case UI_KEY_LEFT:
-        st->speed_warn_digit_index = (uint8_t)((i + 2U) % 3U);
+        st->speed_warn_digit_index =
+            (uint8_t)((i + SPEED_WARN_FOCUS_COUNT - 1U) % SPEED_WARN_FOCUS_COUNT);
         break;
     case UI_KEY_RIGHT:
-        st->speed_warn_digit_index = (uint8_t)((i + 1U) % 3U);
+        st->speed_warn_digit_index =
+            (uint8_t)((i + 1U) % SPEED_WARN_FOCUS_COUNT);
         break;
-    case UI_KEY_UP: {
-        uint8_t max = (i == 0U) ? 2U : 9U;
-
-        if(i == 1U && st->speed_warn_digits[0] == 2U) {
-            max = 5U;
+    case UI_KEY_UP:
+    case UI_KEY_DOWN:
+        if(i < SPEED_WARN_FOCUS_CONFIRM) {
+            /* Qt：上 = sigBack 减一，下 = sigNext 加一 */
+            speed_warn_digit_step(st, i, (code == UI_KEY_DOWN) ? 1 : -1);
         }
-        st->speed_warn_digits[i] = (st->speed_warn_digits[i] >= max)
-                                       ? 0U
-                                       : (uint8_t)(st->speed_warn_digits[i] + 1U);
-        if(i == 0U && st->speed_warn_digits[0] == 2U &&
-           st->speed_warn_digits[1] > 5U) {
-            st->speed_warn_digits[1] = 5U;
+        else {
+            /* Qt nextTumblerIndex：在确认项上按上下回到个位 */
+            st->speed_warn_digit_index = SPEED_WARN_FOCUS_CONFIRM - 1U;
         }
         break;
-    }
-    case UI_KEY_DOWN: {
-        uint8_t max = (i == 0U) ? 2U : 9U;
-
-        if(i == 1U && st->speed_warn_digits[0] == 2U) {
-            max = 5U;
+    case UI_KEY_OK:
+        if(i < SPEED_WARN_FOCUS_CONFIRM) {
+            /* Qt onSigOk → nextTumblerIndex：移到下一位，不退出也不改数值 */
+            st->speed_warn_digit_index = (uint8_t)(i + 1U);
         }
-        st->speed_warn_digits[i] = (st->speed_warn_digits[i] == 0U)
-                                       ? max
-                                       : (uint8_t)(st->speed_warn_digits[i] - 1U);
-        break;
-    }
-    case UI_KEY_OK: {
-        car_cmd_t cmd;
-        uint8_t speed = (uint8_t)(st->speed_warn_digits[0] * 100U +
-                                  st->speed_warn_digits[1] * 10U +
-                                  st->speed_warn_digits[2]);
-
-        if(s_cmd_cb != NULL && car_cmd_set_speed_warning(&cmd, 1U, speed)) {
-            s_cmd_cb(&cmd);
-            page->speed_warn_kph = speed;
-            s_speed_warn_valid = true;
+        else {
+            speed_warn_confirm(page);
         }
-        st->view = UI_SETTINGS_VIEW_ROUTINE;
         break;
-    }
     default:
         return false;
     }
@@ -3207,46 +3212,8 @@ static void date_focus_next(ui_settings_state_t *st)
     }
 }
 
-/*
- * Qt SettingsManager::setSystemTimer：date -s + hwclock -w + sync。
- * 仅板端写系统时钟/RTC，PC 演示不改宿主机时间。
- */
-static void date_apply_system_time(uint16_t year, uint16_t month, uint16_t day,
-                                   uint16_t hour, uint16_t minute)
-{
-#if defined(CARMW_PLATFORM_BOARD)
-    struct tm tm_time = {0};
-    struct timespec ts;
-    time_t sec;
-
-    tm_time.tm_year = (int)year - 1900;
-    tm_time.tm_mon = (int)month - 1;
-    tm_time.tm_mday = (int)day;
-    tm_time.tm_hour = (int)hour;
-    tm_time.tm_min = (int)minute;
-    tm_time.tm_isdst = -1;
-    sec = mktime(&tm_time);
-    if(sec == (time_t)-1) {
-        return;
-    }
-    ts.tv_sec = sec;
-    ts.tv_nsec = 0;
-    if(clock_settime(CLOCK_REALTIME, &ts) != 0) {
-        return;
-    }
-    /* 与 Qt 一致：把系统时间写回 RTC */
-    (void)system("hwclock -w");
-#else
-    (void)year;
-    (void)month;
-    (void)day;
-    (void)hour;
-    (void)minute;
-#endif
-}
-
 /* Qt saveDateTime：下发 0x32 并退出滚轮光标 */
-static bool date_save(ui_settings_page_t *page)
+static void date_confirm(ui_settings_page_t *page)
 {
     const uint16_t *v = page->st.date_values;
     car_cmd_t cmd;
@@ -3257,66 +3224,42 @@ static bool date_save(ui_settings_page_t *page)
 
     /* 草稿月/日为 0 基索引，转真实月份/日期后校验范围 */
     if(v[1] > 11U || v[2] > 30U || v[3] > 23U || v[4] > 59U) {
-        return false;
+        return;
     }
     month = (uint16_t)(v[1] + 1U);
     day = (uint16_t)(v[2] + 1U);
     limit = s_date_days[month - 1U] + (month == 2U && date_leap(year) ? 1U : 0U);
 
     if(day > limit) {
-        return false;
+        return;
     }
     if(s_cmd_cb == NULL || !car_cmd_set_time(&cmd, year, month, day, v[3], v[4])) {
-        return false;
+        return;
     }
     s_cmd_cb(&cmd);
-    /* Qt saveDateTime 同时同步 Linux 系统时间（RTC） */
-    date_apply_system_time(year, month, day, v[3], v[4]);
-    return true;
+    page->st.date_focus = NONE;
+    page->st.date_child_back = false;
 }
 
-/* Qt sendTimeSource：PageListSelect 的 timeSource 选项（1=中控 2=仪表） */
-static bool date_send_source(ui_settings_page_t *page)
+static void date_action_clicked(lv_event_t *event)
 {
-    car_cmd_t cmd;
-    uint8_t payload[] = {6U, page->time_source == 1U ? 2U : 1U};
-
-    if((page->time_source != 1U && page->time_source != 2U) || s_cmd_cb == NULL) {
-        return false;
+    ui_settings_page_t *page = lv_event_get_user_data(event);
+    if(lv_event_get_current_target(event) == page->date_wheel_back) {
+        (void)ui_settings_page_back(page);
+        return;
     }
-    if(!car_cmd_set_payload(&cmd, 0x05U, CAR_OP_SET_GET, payload, 2U)) {
-        return false;
-    }
-    s_cmd_cb(&cmd);
-    return true;
+    date_confirm(page);
+    ui_settings_page_apply(page);
 }
 
-/*
- * 按键对齐 Qt PageDateSettings：
- *   UP/NEXT  → 滚轮内 childIndex>=0 时 okTumblerIndex（当前列加一，
- *              确认项回退光标），否则 itemIndex+1；
- *   DOWN/PREV→ 滚轮内 childIndex>=0 时 backTumblerIndex（当前列减一），
- *              否则 itemIndex-1；
- *   OK       → 滚轮项：未进入光标时进入第一列，确认项保存并退出；
- *              时间制式：24h/12h 切换；时间源：下发 0x05；返回：回系统设置。
- * 仪表模式行数 4，其它时间源行数 2（与 Qt rowCount 一致）。
- */
 static bool handle_date_key(ui_settings_page_t *page, uint8_t code)
 {
     ui_settings_state_t *st = &page->st;
-    bool wheel = page->time_source == 2U;
-    uint8_t rows = wheel ? 4U : 2U;
-    uint8_t back = wheel ? 3U : 1U;
     bool next = (code == UI_KEY_UP || code == UI_KEY_RIGHT);
     bool prev = (code == UI_KEY_DOWN || code == UI_KEY_LEFT);
 
-    /* Qt onItemSelected：越界行钳到返回行（Qt itemIndex 只在 0~rowCount-1） */
-    if(st->date_item >= rows) {
-        st->date_item = back;
-    }
-
     if(next || prev) {
-        if(wheel && st->date_item == 0U && st->date_focus != NONE) {
+        if(st->date_item == 0U && st->date_focus != NONE) {
             uint8_t col = st->date_focus;
 
             if(col == 5U) {
@@ -3327,9 +3270,9 @@ static bool handle_date_key(ui_settings_page_t *page, uint8_t code)
             }
             return true;
         }
-        st->date_item = (uint8_t)((st->date_item + (next ? 1 : rows - 1U)) % rows);
+        st->date_item ^= 1U;
         /* Qt：itemIndex 变为 0 时滚轮条重播 scale 0.8→1 */
-        if(wheel && st->date_item == 0U) {
+        if(st->date_item == 0U) {
             date_wheel_animate(page);
         }
         return true;
@@ -3339,39 +3282,16 @@ static bool handle_date_key(ui_settings_page_t *page, uint8_t code)
         return false;
     }
 
-    if(wheel && st->date_item == 0U) {
-        if(st->date_focus == NONE) {
-            date_focus_next(st);
-        }
-        else if(st->date_focus == 5U) {
-            (void)date_save(page);
-            st->date_focus = NONE;
-            st->date_child_back = false;
-        }
-        else {
-            date_focus_next(st);
-        }
-        return true;
-    }
-    if(wheel && st->date_item == 1U) {
-        if(page->date_units.valid) {
-            car_cmd_t cmd;
-
-            if(s_cmd_cb != NULL &&
-               car_cmd_set_units(&cmd, page->date_units.mile, !page->date_units.hour24,
-                                 page->date_units.fahrenheit, page->date_units.fuel_unit,
-                                 page->date_units.pressure_unit)) {
-                s_cmd_cb(&cmd);
-            }
-        }
-        return true;
-    }
-    if(st->date_item == back) {
+    if(st->date_item == 1U) {
         st->view = UI_SETTINGS_VIEW_SYSTEM;
         st->system_index = 1U;
-        return true;
     }
-    (void)date_send_source(page);
+    else if(st->date_focus == 5U) {
+        date_confirm(page);
+    }
+    else {
+        date_focus_next(st);
+    }
     return true;
 }
 //根据当前页面状态和按键事件处理设置页面的按键输入，返回是否处理了该按键事件。
@@ -3393,6 +3313,7 @@ bool ui_settings_page_key(ui_settings_page_t *page, const ui_key_event_t *evt)
     case UI_SETTINGS_VIEW_FACTORY_ODO:
     case UI_SETTINGS_VIEW_FACTORY_TANK:
     case UI_SETTINGS_VIEW_FACTORY_MODEL:
+    case UI_SETTINGS_VIEW_FACTORY_LOGO:
         handled = factory_key(page, evt->code);
         break;
     case UI_SETTINGS_VIEW_CLEAR_LOG:
@@ -3442,6 +3363,9 @@ bool ui_settings_page_key(ui_settings_page_t *page, const ui_key_event_t *evt)
         break;
     case UI_SETTINGS_VIEW_MY_CAR:
         handled = handle_mycar_key(page, evt->code);
+        break;
+    case UI_SETTINGS_VIEW_CAR_COLOR:
+        handled = color_page_key(page, evt->code);
         break;
     case UI_SETTINGS_VIEW_STYLE:
         handled = handle_style_key(page, evt->code);
@@ -3567,7 +3491,7 @@ void ui_settings_page_next_or_back(ui_settings_page_t *page)
         st->date_index = (uint8_t)((st->date_index + 1U) % 3U);
         break;
     case UI_SETTINGS_VIEW_DATE:
-        if(page->time_source == 2U && st->date_item == 0U && st->date_focus != NONE) {
+        if(st->date_item == 0U && st->date_focus != NONE) {
             /* Qt okTumblerIndex：滚轮内前进到当前列的下一项 */
             uint8_t col = st->date_focus;
 
@@ -3585,6 +3509,16 @@ void ui_settings_page_next_or_back(ui_settings_page_t *page)
         }
         (void)ui_settings_page_back(page);
         return;
+    case UI_SETTINGS_VIEW_SPEED_WARN:
+        if(st->speed_warn_digit_index < SPEED_WARN_FOCUS_CONFIRM) {
+            /* Qt sigNext → okTumblerIndex：当前位加 1 */
+            speed_warn_digit_step(st, st->speed_warn_digit_index, 1);
+        }
+        else {
+            /* 确认项上按 next：Qt nextTumblerIndex 回到个位 */
+            st->speed_warn_digit_index = SPEED_WARN_FOCUS_CONFIRM - 1U;
+        }
+        break;
     default:
         (void)ui_settings_page_back(page);
         return;
@@ -3605,7 +3539,7 @@ static void version_refresh(ui_settings_page_t *page)
     /* This file describes the installed system, not the current selection. */
     if(!page->system_version_loaded) {
         page->system_version_loaded = true;
-        (void)strcpy(system_version, "READ FAILED");
+        (void)strcpy(system_version, "Read failed");
         file = fopen("/etc/dash_ver", "r");
     }
 
@@ -3613,7 +3547,7 @@ static void version_refresh(ui_settings_page_t *page)
         if(fgets(system_version, sizeof(page->system_version), file) == NULL ||
            system_version[0] == '\0' || system_version[0] == '\n' ||
            system_version[0] == '\r') {
-            (void)strcpy(system_version, "READ FAILED");
+            (void)strcpy(system_version, "Read failed");
         }
         else {
             size_t len = strlen(system_version);
@@ -3622,14 +3556,12 @@ static void version_refresh(ui_settings_page_t *page)
                 system_version[--len] = '\0';
             }
             if(len == 0U) {
-                (void)strcpy(system_version, "READ FAILED");
+                (void)strcpy(system_version, "Read failed");
             }
         }
         (void)fclose(file);
     }
 
-    ui_settings_label_set_text(page->version_values[0], fallback);
-    ui_settings_label_set_text(page->version_updated, fallback);
     values[0] = page->version_valid[0] ? page->version_text[0] : fallback;
     values[1] = page->version_valid[1] ? page->version_text[1] : fallback;
     values[2] = page->version_valid[2] ? page->version_text[2] : fallback;
@@ -3640,32 +3572,15 @@ static void version_refresh(ui_settings_page_t *page)
     ui_settings_label_set_text(lv_obj_get_child(page->system_rows[2], 1), system_version);
 }
 
-void ui_settings_page_set_date(ui_settings_page_t *page, const car_clock_t *clock,
-                               const car_units_t *units, uint8_t source)
+void ui_settings_page_set_date(ui_settings_page_t *page, const car_clock_t *clock)
 {
-    bool source_changed;
-
-    if(!page || !clock || !units) return;
-    source_changed = page->time_source != source;
-    bool changed = source_changed || page->date_clock.year != clock->year ||
-        page->date_clock.month != clock->month || page->date_clock.day != clock->day ||
-        page->date_clock.hour != clock->hour || page->date_clock.minute != clock->minute ||
-        page->date_clock.valid != clock->valid || page->date_units.hour24 != units->hour24 ||
-        page->date_units.valid != units->valid;
+    if(!page || !clock) return;
+    bool changed = page->date_clock.year != clock->year || page->date_clock.month != clock->month ||
+        page->date_clock.day != clock->day || page->date_clock.hour != clock->hour ||
+        page->date_clock.minute != clock->minute || page->date_clock.valid != clock->valid;
     page->date_clock = *clock;
-    page->date_units = *units;
-    page->time_source = source;
-    if(changed && page->active && page->st.view == UI_SETTINGS_VIEW_DATE) {
-        if(source_changed) {
-            /* Qt onTimeSourceChanged：重进滚轮，草稿取最新回读值 */
-            date_page_enter(page);
-        }
-        /* 数据刷新后立即同步文案/可见性（Qt 属性绑定自动更新） */
+    if(changed && page->active && page->st.view == UI_SETTINGS_VIEW_SYSTEM)
         ui_settings_page_apply(page);
-    }
-    else if(changed && page->active && !lv_obj_has_flag(page->system_list, LV_OBJ_FLAG_HIDDEN)) {
-        ui_settings_page_apply(page);
-    }
 }
 
 void ui_settings_page_set_version(ui_settings_page_t *page,
@@ -3719,10 +3634,12 @@ void ui_settings_page_refresh(ui_settings_page_t *page)
     ui_settings_page_apply(page);
 }
 
-void ui_settings_page_set_eco_current(ui_settings_page_t *page, uint16_t avg_x10)
+void ui_settings_page_set_eco_current(ui_settings_page_t *page, bool valid, uint16_t avg_x10)
 {
-    bool changed = s_eco_current_x10 != avg_x10;
-    s_eco_current_x10 = avg_x10;
+    if(page == NULL) return;
+    bool changed = page->eco_current_valid != valid || page->eco_current_x10 != avg_x10;
+    page->eco_current_valid = valid;
+    page->eco_current_x10 = avg_x10;
 
     if(page && page->root && page->active && page->st.view == UI_SETTINGS_VIEW_CLEAR_LOG &&
        page->shown_cleanup_status != cleanup_status())
@@ -3954,7 +3871,9 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
 
     page->root = ui_blank_container(parent);
     lv_obj_add_flag(page->root, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_pos(page->root, SETTINGS_X, SETTINGS_Y);
+    const ui_style_desc_t *style = ui_app_current_style();
+    if(style == NULL) style = ui_style_default();
+    if(style != NULL) lv_obj_set_pos(page->root, style->settings_pos.x, style->settings_pos.y);
     lv_obj_set_size(page->root, SETTINGS_W, SETTINGS_H);
     /* Qt 设置页背景透明，显示所在仪表的背景。 */
 
@@ -3976,6 +3895,7 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
     page->factory_list = make_list(page->body);
     for(i = 0; i < 20; ++i)
         page->factory_rows[i] = make_row(page->factory_list, LIST_X, i * ROW_H, LIST_W, ROW_H, "");
+    logo_dialog_create(page);
     password_create(page);
     page->system_list = make_list(page->body);
     for(i = 0U; i < UI_SETTINGS_SYSTEM_COUNT; ++i) {
@@ -4008,7 +3928,7 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
         /* Qt PageVersionDisplay: centered 400px column, 370px items,
          * 61px rows + 4px spacing. Names sit above the smaller values. */
         static const char *const labels[5] = {
-            "APP VERSION", "MAIN FIRMWARE", "SMALL CHIP", "WIRED", "SYSTEM VERSION",
+            "App version", "Main firmware", "Small chip", "Wired", "System version",
         };
         for(i = 0U; i < 5U; ++i) {
             lv_obj_t *row = ui_blank_container(page->version_list);
@@ -4017,7 +3937,8 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
                 i == 4U ? SETTINGS_H - SUBPAGE_BODY_Y - 4 * 65 : 61);
             lv_obj_t *label = make_label(row, labels[i], UI_TEXT(26), UI_COLOR_WHITE);
             lv_obj_set_pos(label, 0, 0);
-            lv_obj_t *value = make_label(row, "---", UI_TEXT(20), UI_COLOR_WHITE);
+            lv_obj_t *value = make_label(row, i == 0U ? CAR_APP_VERSION : "---",
+                                         UI_TEXT(20), UI_COLOR_WHITE);
             lv_obj_set_width(value, i == 4U ? 364 : i == 0U ? 200 : 350);
             lv_label_set_long_mode(value, LV_LABEL_LONG_MODE_WRAP);
             if(i == 4U) {
@@ -4030,7 +3951,7 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
         }
         {
             lv_obj_t *app_row = lv_obj_get_parent(page->version_values[0]);
-            page->version_updated = make_label(app_row, "---", UI_TEXT(20),
+            page->version_updated = make_label(app_row, CAR_APP_UPDATE_DATE, UI_TEXT(20),
                                                 UI_COLOR_WHITE);
             lv_obj_align(page->version_updated, LV_ALIGN_BOTTOM_RIGHT, -20, -6);
         }
@@ -4052,10 +3973,10 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
         (void)make_row(page->style_list, STYLE_ROW_X,
                        STYLE_ROW_H * (int32_t)i, STYLE_ROW_W, STYLE_ROW_H,
                        (desc != NULL && desc->name != NULL) ? desc->name
-                                                           : "UNKNOWN");
+                                                           : "Unknown");
     }
     (void)make_row(page->style_list, LIST_X, STYLE_ROW_H * (int32_t)style_back(),
-                   LIST_W, ROW_H, "BACK");
+                   LIST_W, ROW_H, "Back");
 
     /* 计量单位：里程 / 温度 / 确定 */
     page->unit_list = make_list(page->body);
@@ -4071,7 +3992,7 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
         bool back = (i == CARD_BACK);
         lv_obj_t *row = make_row(page->card_list, CARD_LIST_X,
                                  CARD_ROW_H * (int32_t)i, CARD_LIST_W,
-                                 CARD_ROW_H, back ? "BACK" : s_card_labels[i]);
+                                 CARD_ROW_H, back ? "Back" : s_card_labels[i]);
 
         if(back) {
             continue;
@@ -4162,7 +4083,7 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
                                      icons[i], 68, 54, 12, UI_GEELY(27));
         }
         lv_obj_align(column, LV_ALIGN_CENTER, 0, 0);
-        hint = make_label(page->trip_stats_list, "PRESS OK TO RESET", UI_TEXT(22),
+        hint = make_label(page->trip_stats_list, "Press OK to reset", UI_TEXT(22),
                           UI_COLOR_WHITE);
         lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -12);
     }
@@ -4187,6 +4108,9 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
         }
         unit = make_label(page->speed_warn_list, "km/h", UI_FONT_LG, UI_COLOR_WHITE);
         lv_obj_align(unit, LV_ALIGN_CENTER, 0, 70);
+        /* Qt PageOverspeedSettings 的 OK 按钮：数字位只加 1，这里才保存并返回 */
+        page->speed_warn_ok_row = make_row(page->speed_warn_list, LIST_X, 240,
+                                           LIST_W, UNIT_ROW_H, "CONFIRM");
     }
 
     if(!model_create(page, UI_SETTINGS_VIEW_DRIVING_ASSIST)) { ui_settings_page_destroy(page); return false; }
@@ -4262,10 +4186,10 @@ bool ui_settings_page_create(ui_settings_page_t *page, lv_obj_t *parent)
         }
 
         page->service_edit_rows[0] = make_row(page->service_edit_list, LIST_X,
-                                              140, LIST_W, UNIT_ROW_H, "CONFIRM");
+                                              140, LIST_W, UNIT_ROW_H, "Confirm");
         page->service_edit_rows[1] = make_row(page->service_edit_list, LIST_X,
                                               140 + UNIT_ROW_H, LIST_W,
-                                              UNIT_ROW_H, "BACK");
+                                              UNIT_ROW_H, "Back");
     }
 
     /* 通用多选页：最多 8 个选项 + 返回，右侧 * 标记当前回读值 */

@@ -7,7 +7,7 @@
 static const ui_settings_item_id_t itinerary_menu[] = {
     UI_SETTINGS_IT_TRIP,
     // UI_SETTINGS_IT_ASSIST,
-    UI_SETTINGS_IT_VEHICLE,
+    // UI_SETTINGS_IT_VEHICLE,
     UI_SETTINGS_ITEM_ROOT_BACK,
 };
 
@@ -53,6 +53,7 @@ static const ui_settings_item_id_t driving_info_menu[] = {
     UI_SETTINGS_DRV_OUT_TEMP,
     UI_SETTINGS_DRV_GEAR,
     UI_SETTINGS_DRV_AVG_FUEL,
+    UI_SETTINGS_DRV_DIGITAL_SPEED,
     UI_SETTINGS_ITEM_BACK,
 };
 

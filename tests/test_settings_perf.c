@@ -1,4 +1,5 @@
 #include "test_util.h"
+#include "ui/ui_common.h"
 #include "ui/settings/ui_settings_page.h"
 #include <time.h>
 
@@ -30,16 +31,15 @@ static void settle(void)
 static void repeat_input(ui_settings_page_t *page)
 {
     car_clock_t clock = {.year = 2026, .month = 11, .day = 17, .valid = true};
-    car_units_t units = {.valid = true, .hour24 = true};
-    ui_settings_page_set_date(page, &clock, &units, 2);
-    ui_settings_page_set_eco_current(page, 80);
+    ui_settings_page_set_date(page, &clock);
+    ui_settings_page_set_eco_current(page, true, 80);
     ui_settings_page_set_speed_warning(page, true, 120);
     ui_settings_page_set_version(page, "MAIN-1", true, "MCU-1", true, "LINK-1", true);
 }
 
 int main(void)
 {
-    lv_init();
+    ui_lv_init();
     lv_display_t *display = lv_display_create(1920, 720);
     lv_display_set_color_format(display, LV_COLOR_FORMAT_XRGB8888);
     lv_display_set_buffers(display, pixels, NULL, sizeof(pixels), LV_DISPLAY_RENDER_MODE_PARTIAL);

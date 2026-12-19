@@ -4,10 +4,12 @@
 #include <stdio.h>
 #include <string.h>
 
-static lv_obj_t *root,*dialog,*title,*section[3],*dot[3],*tips[3],*heading[3],*bar,*footer,*status_label,*error_label;
+static lv_obj_t *root,*dialog,*title,*bar,*footer,*status_label,*error_label;
+static lv_obj_t *section[CAR_UPGRADE_COMPONENTS],*dot[CAR_UPGRADE_COMPONENTS];
+static lv_obj_t *tips[CAR_UPGRADE_COMPONENTS],*heading[CAR_UPGRADE_COMPONENTS];
 static unsigned last_revision=~0U,last_seconds=~0U;
 static uint8_t last_language=255;
-static car_upgrade_phase_t last_phase[3];
+static car_upgrade_phase_t last_phase[CAR_UPGRADE_COMPONENTS];
 static bool restart_failed;
 static const char *text(ui_settings_text_id_t id, uint8_t language) { return ui_settings_text_get(id,language); }
 static void clean(lv_obj_t *obj)
@@ -34,9 +36,8 @@ static void create(void)
     lv_obj_set_style_radius(dialog,12,0); lv_obj_set_style_pad_all(dialog,23,0);
     lv_obj_set_flex_flow(dialog,LV_FLEX_FLOW_COLUMN); lv_obj_set_style_pad_row(dialog,15,0);
     title=label(dialog,UI_TEXT_BOLD(32),0xecf0f1,750);
-    static const unsigned order[]={CAR_UPGRADE_APP,CAR_UPGRADE_MCU,CAR_UPGRADE_SYSTEM};
-    for(unsigned row=0;row<3;++row) {
-        unsigned i=order[row]; section[i]=lv_obj_create(dialog); clean(section[i]);
+    for(unsigned i=0;i<CAR_UPGRADE_COMPONENTS;++i) {
+        section[i]=lv_obj_create(dialog); clean(section[i]);
         lv_obj_set_size(section[i],750,LV_SIZE_CONTENT); lv_obj_set_style_radius(section[i],8,0);
         lv_obj_set_style_bg_opa(section[i],255,0); lv_obj_set_style_pad_ver(section[i],15,0);
         lv_obj_set_style_pad_hor(section[i],20,0); lv_obj_set_style_pad_row(section[i],8,0);
@@ -70,7 +71,7 @@ static void create(void)
 }
 static bool active(car_upgrade_phase_t p)
 {
-    return p>=CAR_UPGRADE_CHECKING && p<=CAR_UPGRADE_TRANSFERRING;
+    return (p>=CAR_UPGRADE_CHECKING && p<=CAR_UPGRADE_TRANSFERRING) || p==CAR_UPGRADE_LOGO_WRITING;
 }
 void ui_upgrade_popup_update(const car_upgrade_status_t *s, uint8_t language, unsigned seconds)
 {
@@ -84,14 +85,23 @@ void ui_upgrade_popup_update(const car_upgrade_status_t *s, uint8_t language, un
     last_revision=s->revision; last_language=language; last_seconds=seconds;
     if(s->busy) restart_failed=false;
     lv_label_set_text(title,text(UI_TEXT_UPGRADE_TITLE,language));
-    static const ui_settings_text_id_t titles[]={UI_TEXT_UPGRADE_APP,UI_TEXT_UPGRADE_MCU,UI_TEXT_UPGRADE_SYSTEM};
+    static const ui_settings_text_id_t titles[]={UI_TEXT_UPGRADE_APP,UI_TEXT_UPGRADE_MCU,
+        UI_TEXT_UPGRADE_SYSTEM,UI_TEXT_UPGRADE_LOGO};
     static const ui_settings_text_id_t phases[]={UI_TEXT_UPGRADE_WAITING,UI_TEXT_UPGRADE_WAITING,
         UI_TEXT_UPGRADE_CHECKING,UI_TEXT_UPGRADE_COPYING,UI_TEXT_UPGRADE_PREPARING,
         UI_TEXT_UPGRADE_TRANSFERRING,UI_TEXT_UPGRADE_SUCCESS,UI_TEXT_UPGRADE_CURRENT,
-        UI_TEXT_UPGRADE_MISSING,UI_TEXT_UPGRADE_FAILED,UI_TEXT_UPGRADE_INTERRUPTED,UI_TEXT_UPGRADE_SAVE_FAILED};
-    for(unsigned i=0;i<3;++i) {
+        UI_TEXT_UPGRADE_MISSING,UI_TEXT_UPGRADE_FAILED,UI_TEXT_UPGRADE_INTERRUPTED,UI_TEXT_UPGRADE_SAVE_FAILED,
+        UI_TEXT_UPGRADE_LOGO_WRITING,UI_TEXT_UPGRADE_LOGO_APPLIED,UI_TEXT_UPGRADE_LOGO_MATCHED,
+        UI_TEXT_UPGRADE_LOGO_WRITE_FAILED,UI_TEXT_UPGRADE_LOGO_DEFERRED};
+    bool show_logo=s->phase[CAR_UPGRADE_LOGO]!=CAR_UPGRADE_IDLE && s->phase[CAR_UPGRADE_LOGO]!=CAR_UPGRADE_MISSING;
+    lv_obj_set_style_pad_row(dialog,show_logo?10:15,0);
+    if(show_logo) lv_obj_remove_flag(section[CAR_UPGRADE_LOGO],LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(section[CAR_UPGRADE_LOGO],LV_OBJ_FLAG_HIDDEN);
+    for(unsigned i=0;i<CAR_UPGRADE_COMPONENTS;++i) {
+        lv_obj_set_style_pad_ver(section[i],show_logo?9:15,0);
         car_upgrade_phase_t p=s->phase[i];
-        bool in_progress=active(p),success=p==CAR_UPGRADE_SUCCESS || p==CAR_UPGRADE_CURRENT;
+        bool in_progress=active(p),success=p==CAR_UPGRADE_SUCCESS || p==CAR_UPGRADE_CURRENT ||
+            p==CAR_UPGRADE_LOGO_APPLIED || p==CAR_UPGRADE_LOGO_MATCHED;
         lv_label_set_text(heading[i],text(titles[i],language));
         lv_obj_set_style_bg_color(section[i],lv_color_hex(in_progress?0x34495e:0x2c3e50),0);
         lv_obj_set_style_bg_color(dot[i],lv_color_hex(success?0x27ae60:in_progress?0xf39c12:0x7f8c8d),0);
@@ -118,8 +128,11 @@ void ui_upgrade_popup_update(const car_upgrade_status_t *s, uint8_t language, un
             } else if(i==CAR_UPGRADE_MCU) {
                 if(p==CAR_UPGRADE_SUCCESS) id=UI_TEXT_UPGRADE_MCU_SUCCESS;
                 if(p==CAR_UPGRADE_CURRENT) id=UI_TEXT_UPGRADE_MCU_CURRENT;
-                if(p==CAR_UPGRADE_MISSING) id=UI_TEXT_UPGRADE_MCU_MISSING;
+                if(p==CAR_UPGRADE_MISSING && !show_logo) id=UI_TEXT_UPGRADE_MCU_MISSING;
                 if(p==CAR_UPGRADE_COPYING) id=UI_TEXT_UPGRADE_MCU_COPY;
+            } else if(i==CAR_UPGRADE_LOGO) {
+                if(p==CAR_UPGRADE_SUCCESS) id=UI_TEXT_UPGRADE_LOGO_SUCCESS;
+                if(p==CAR_UPGRADE_CURRENT) id=UI_TEXT_UPGRADE_LOGO_CURRENT;
             } else {
                 if(p==CAR_UPGRADE_SUCCESS) id=UI_TEXT_UPGRADE_SYSTEM_SUCCESS;
                 if(p==CAR_UPGRADE_COPYING) id=UI_TEXT_UPGRADE_SYSTEM_COPY;

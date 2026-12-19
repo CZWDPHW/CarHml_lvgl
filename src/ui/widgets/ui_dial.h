@@ -33,7 +33,25 @@ typedef struct {
     bool active;
 } ui_dial_sweep_t;
 
+/* 角度以十二点钟方向为起点，按顺时针方向计量，单位为整数度. */
 typedef struct {
+    lv_obj_t *surface;// 表盘底图
+    int16_t radius, width, zero_rotation, end_rotation, lit_degrees;// 表盘半径、指针宽度、指针旋转起始角度、指针旋转结束角度、指针旋转角度
+    lv_color_t color;// 指针颜色
+    lv_draw_buf_t *alpha_mask;//绘画遮罩
+    int16_t mask_tenths;//刻度文本数量
+} ui_dial_band_t;
+
+void ui_dial_band_init(ui_dial_band_t *band, lv_obj_t *surface, int radius, int width,
+                       int zero_rotation, int end_rotation, lv_color_t color);
+void ui_dial_band_set_rotation(ui_dial_band_t *band, int32_t angle_tenths);
+
+void ui_forester_band_init(ui_dial_band_t *band, lv_obj_t *surface, bool speed);
+void ui_forester_band_set_color(ui_dial_band_t *band, lv_color_t color);
+void ui_forester_band_update_mask(ui_dial_band_t *band, int tenths);
+
+typedef struct {
+    ui_dial_band_t band;
     lv_obj_t *root;     /* 表盘容器，尺寸为 size×size */
     lv_obj_t *needle;   /* 指针图片，轴心在表盘中心 */
     int32_t size;       /* 表盘边长，需与底图一致 */

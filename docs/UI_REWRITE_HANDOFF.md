@@ -223,6 +223,8 @@ src/ui/
 
 **2026-11-12 森林人油量表加油口方向图标（左/右 × 白/黄）**
 
+> 2026-11-19：按用户要求移除以下方向图标叠加实现及对应测试，油量表仅保留原有 44×44 油枪图标，不显示加油口左右位置。以下内容为历史记录。
+
 - Qt 边界核对：森林人实际使用的 `qml/FuelTank/ForesterFuelTank1.qml`（`PageSubaruForester1.qml:548`，1589,295）只含底图、刻度裁剪图、44×44 油枪图标（66,316）与 F/E 标记，**自身不渲染加油口方向图标**。方向图标来自通用仪表（`GeneralUi2.qml:934-960`、`GeneralSpeed4.qml:77-92`、`GeneralFuel1/5/7.qml`、`LamborghiniFuel2.qml`、`Subaru20FuelTank.qml`）：64×64，按 `SettingsMgr.fuelFillerLeft`（或 0x02 帧 `isLeftTank`）选左/右，按 `GlobalData.items.fuelStateIcon===0` 判白图、否则黄图。资源 `ResourceLib.qml:364-369` 的 `left/right_fuel_white/hig.png`。
 - 工厂项：`PageFactorySettings.qml:680` 的 `fuelfiller`（`["<<",">>"]`），持久化键 `FactorySetting/isOilLeft`（0=左，缺省左）；`SettingsManager.cpp:178-179` 的 `m_fuelFillerLeft = (isOilLeft == 0)`。设置页加油口命令此前已迁移，本轮只补图形。
 - 数据层无需改动：`car_fuel_t` 已有 `icon_state`（`car_decode.c:145` 取 `data[3]&0x0F`，2 为低油量）与 `port_left`（`data[3]&0x80`），与 Qt `fuel_parse.cpp:36` 的 `fuelState` 高位/低位一致。图形取帧里的真实位置，而非本地工厂设置，避免 MCU 回读不一致时画错方向。
@@ -267,7 +269,7 @@ src/ui/
 |---|---|
 | `SpeedDial/speed_forester1` | 已接入；公英制接线、指针、单位标签及高亮缓存未闭环，见 B1 |
 | `RotationDial/rotate_forester1` | ✅ 完成（角度递减、8 刻度高亮、`0` 恒为大字号） |
-| `widgets/ui_tick` + `FuelTank/fuel_forester1` | ✅ 完成（≤25% 换红刻度图，见 B2；2026-11-12 补加油口方向图标 64×64 叠加） |
+| `widgets/ui_tick` + `FuelTank/fuel_forester1` | ✅ 完成（≤25% 换红刻度图，见 B2；2026-11-19 移除加油口方向叠加，仅保留 44×44 油枪图标） |
 | `WaterTemp/water_forester1` | ✅ 完成（HIGH/OVERHEAT 切高温图标并移位） |
 | `ComControl/ui_gear` / `ui_mileage` / `ui_range` | ✅ 完成并已接入页面 |
 | `ComControl/ui_clock` | ✅ 完成并已接入（`car_clock_t`，`hour24` 决定 12/24 小时制，冒号 1s 闪烁） |
@@ -358,7 +360,7 @@ src/ui/
 ### 系统设置：版本信息（2026-11-07）
 
 - 系统设置根菜单索引固定为 3；列表顺序为 LANGUAGE、DATE & TIME、VERSION INFO、FACTORY SETTINGS、CLEAR CACHE、BOOT ANIMATION、BACK。仅 VERSION INFO 与 BACK 可用，方向键跳过置灰项。
-- 版本详情五项：APP VERSION（更新时间单独显示）、MAIN FIRMWARE、SMALL CHIP、WIRED、SYSTEM VERSION。应用版本和更新时间目前没有可信来源，显示 `---`，不使用 Qt 端推测值。
+- 版本详情五项：APP VERSION（更新时间单独显示）、MAIN FIRMWARE、SMALL CHIP、WIRED、SYSTEM VERSION。应用版本和更新日期在 `include/carmw/car_app_version.h` 中维护。
 - MAIN FIRMWARE / SMALL CHIP / WIRED 分别来自 `car_state_t.version.main/chip/wired`，并受对应 `*_valid` 标志和可打印 ASCII 内容校验；无效值显示 `---`。
 - SYSTEM VERSION 由标准 C `fopen`/`fgets` 读取 `/etc/dash_ver` 并剥除末尾换行；读取失败或空内容显示 `READ FAILED`。这是当前 LVGL 工程可用来源，与 Qt 版本页可能读取的其它应用/系统元数据并不等价。
 - 返回栈为版本详情 → 系统设置列表 → 根页。
@@ -2180,7 +2182,7 @@ Qt依据（文件链接、函数/分支）：
 关键行为：
 
 1. 配置路径固定`/opt/car_dashboard/setting.cfg`，临时文件为同目录`setting.cfg.tmp`；不导入Qt旧配置。
-2. 默认值：里程/温度单位公制、`dark_mode=0`、`dial_style="forester1"`、`center_card_mask=0x3FD`（同Qt，4X4-I 默认关闭；`0` 表示全部关闭）。
+2. 默认值：里程/温度单位公制、`dark_mode=0`、`dial_style="forester1"`、`center_card_mask=0x3FB`（同Qt语义，4X4-I 默认关闭；`0` 表示全部关闭）。
 3. 文件不存在视为正常首次启动（保留默认、不置dirty）；读取失败/非法项保留默认并继续；未知键忽略。
 4. 运行期只改内存：`version++`并回调通知，不写文件。
 5. ACC采样仅在`acc.valid`（收到真实0x34帧）后进行；首帧只建立基线，`seen`置位后仅在`last_on && !acc_on`时触发保存；窗口内重新开启不取消已发起的保存，新修改按新版本合并补存。
@@ -2332,7 +2334,7 @@ PC 验证：6 个测试二进制全部 OK；板端 `build_board` 通过，`bin/c
   - 镜像缓存归图像对象所有；切回左舵释放像素，删除对象时清理 LVGL 图像缓存、像素及源路径；重复 apply 不重复分配。修复大车门镜像失败仍记录成功的问题，失败允许后续重试。
   - 测试覆盖六个门位、遮挡、左右舵往返、真实素材逐像素水平反射（含 alpha/预乘标志）、缓存复用和释放、带存活镜像的销毁重建、设置即时刷新、转向四种组合及闪烁相位、跨样式恢复。
   - 成本：ARGB8888 下三层小门 49,152 字节、七层大门 11,088,000 字节、十二层车模 10,771,200 字节，合计镜像像素约 20.89 MiB，另有解码临时内存及缓存；板端峰值与切换耗时未实测。无窗口回归不代表视觉或性能验收。
-- 单位（里程/温度）与中心卡片勾选即时生效（`car_settings_set_*` → notify → `ui_app_settings_refresh` → `ui_app_apply`），默认 `center_card_mask=0x3FD`，`0` 表示全部关闭。
+- 单位（里程/温度）与中心卡片勾选即时生效（`car_settings_set_*` → notify → `ui_app_settings_refresh` → `ui_app_apply`），默认 `center_card_mask=0x3FB`，`0` 表示全部关闭。
 - 设置页新增 **信息选项 → 行车信息**（Qt `PageSettingDrivingInfo`）：只迁移在 Forister1 页面真正生效的 3 项——车外温度 `out_temperature`（缺省关）、档位 `gear_on`（缺省开）、平均油耗 `avg_fuel_on`（缺省关）。均已落盘（`setting.cfg` 三个新键）并驱动仪表：档位显隐在 `page_subaru_forester1.c`，外温行同处，平均油耗行在 `page_short_term.c`。
 - 按键：根页“信息选项”先 OK 锁定列表，再 OK 进入行车信息子页；开关行 OK 取反，BACK 回上一级；13 在子页回信息选项，在根页关闭设置。
 - 设置页新增 **我的座驾 → 常规设置**（Qt `PageGeneralSettings`）：白天/黑夜亮度（0~100，OK 每次 +10，超过 100 归 0，对应 Qt `adjustBrightness`）、超速报警开关（`speed_limit_on`）、超速预警行（未迁移，置灰显示 `NOT SET`，仅开关打开时可用色）。背光与超速命令分别走 `car_cmd_set_backlight(2, day, night)` / `car_cmd_set_speed_warning(0, on)`，由 `ui_app_settings_set_cmd_cb` 注入板端 `car_link_exec`，PC 演示不注入时静默丢弃。

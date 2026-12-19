@@ -174,16 +174,16 @@ static void link_on_frame(uint8_t cmd_id,
          * pending 是"当前状态 + 本帧字段"：解码直接写进 pending，
          * 未被本帧覆盖的字段保留原值（否则只收到 ACC 0x34 时会把车速清 0）。
          */
-        car_state_t decoded = link->pending;
+        car_state_t decoded = link->pending;// 复制当前的所有状态
 
-        if(!desc->decode(payload, len, &decoded)) {
+        if(!desc->decode(payload, len, &decoded)) {//这里就将decoded这个解析到的所有状态传进了对应id的协议解析函数
             link->stats.frames_rejected++;
             link_trace_push(link, cmd_id, op, payload, len, true, false, now_ms);
             link_nack(link, CAR_ACK_INVALID, now_ms);
             return;
         }
 
-        link->pending = decoded;
+        link->pending = decoded;// 更新待处理状态
         link->pending_mask |= desc->mask;
         link->stats.frames_decoded++;
 
@@ -257,7 +257,7 @@ bool car_link_init(car_link_t *link, const car_port_t *port)
 
     car_lock_init(&link->lock);// 初始化锁
     car_parser_init(&link->parser);// 初始化解析器
-    car_parser_set_policy(&link->parser, car_registry_accept, NULL);
+    car_parser_set_policy(&link->parser, car_registry_accept, NULL);// 设置解析器策略
     car_state_init(&link->pending);// 初始化待处理状态
     car_state_store_init(&link->store);// 初始化状态存储器
     car_session_init(&link->session, car_port_now(&link->port));// 初始化握手话
@@ -331,7 +331,7 @@ static void link_pump_impl(car_link_t *link, int timeout_ms)
         timeout_ms = 0; /* 首轮之后不再等待 */
     }
 
-    /* 4. 一次性提交，UI 只会看到"已完整解码"的状态 */
+    /* 4. 一次性提交所有待处理状态（解析好的），UI 只会看到"已完整解码"的状态 */
     link_commit(link);
 }
 /**
@@ -384,11 +384,11 @@ bool car_link_start(car_link_t *link)
         return true;// 链接已启动
        }
 
-    atomic_store(&link->stop_requested, false);// 初始化停止请求标志位
+    atomic_store(&link->stop_requested, false);// 原子写入将停止请求标志位安全置为false
 
     pthread_attr_t attr;
     pthread_attr_init(&attr);// 初始化线程属性
-    (void)pthread_attr_setstacksize(&attr, 256U * 1024U);
+    (void)pthread_attr_setstacksize(&attr, 256U * 1024U);//设置线程栈大小为256KB
 
     link->thread_started = true;// 标记为已启动
 
@@ -484,7 +484,7 @@ void car_link_view(car_link_t *link, car_state_view_t *view)
 
     car_state_store_view(&link->store, view);
 }
-
+/* ---------------- 公共 API：按键队列 ---------------- */
 size_t car_link_take_keys(car_link_t *link, car_key_event_t *out, size_t capacity)
 {
     size_t taken = 0;
@@ -502,7 +502,7 @@ size_t car_link_take_keys(car_link_t *link, car_key_event_t *out, size_t capacit
     }
 
     car_lock_release(&link->lock);
-    return taken;
+    return taken;//返回获取到的按键数量
 }
 
 size_t car_link_take_trace(car_link_t *link,

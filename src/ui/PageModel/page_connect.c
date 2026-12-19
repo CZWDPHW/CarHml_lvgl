@@ -83,6 +83,18 @@ static const char *const s_mode_name[MODE_COUNT] = {
     "HiCar",
 };
 
+/* PC uses file sources so F5 also refreshes icons cached across card changes. */
+static void set_image(lv_obj_t *image, lv_image_dsc_t *dsc, const char *path)
+{
+#ifdef CARMW_PLATFORM_PC
+    (void)dsc;
+    lv_image_set_src(image, ui_assets_path(path));
+#else
+    (void)ui_assets_load_image(dsc, path);
+    lv_image_set_src(image, dsc);
+#endif
+}
+
 static lv_image_dsc_t s_icon_dsc[MODE_COUNT];
 static lv_image_dsc_t s_preview_dsc[MODE_COUNT];
 static lv_image_dsc_t s_bt_dsc;
@@ -216,12 +228,10 @@ static void waiting_create(connect_card_t *card, lv_obj_t *body)
                           LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_column(row, 10, 0);
 
-    (void)ui_assets_load_image(&s_bt_dsc, "WarnIcon/bluetooth.png");
-
     {
         lv_obj_t *bt_icon = lv_image_create(row);
 
-        lv_image_set_src(bt_icon, &s_bt_dsc);
+        set_image(bt_icon, &s_bt_dsc, "WarnIcon/bluetooth.png");
         lv_obj_set_size(bt_icon, 28, 28);
         lv_image_set_inner_align(bt_icon, LV_IMAGE_ALIGN_CONTAIN);
     }
@@ -360,8 +370,7 @@ void connect_card_demo_set(connect_card_t *card, uint8_t state,
         show_only(card, card->disabled);
     }
     else if(state == 2U) {
-        (void)ui_assets_load_image(&s_preview_dsc[idx], s_preview_path[idx]);
-        lv_image_set_src(card->preview, &s_preview_dsc[idx]);
+        set_image(card->preview, &s_preview_dsc[idx], s_preview_path[idx]);
 
         (void)snprintf(buf, sizeof(buf), "%s", s_mode_name[idx]);
         lv_label_set_text(card->preview_name, buf);
@@ -373,8 +382,7 @@ void connect_card_demo_set(connect_card_t *card, uint8_t state,
         show_only(card, card->connecting);
     }
     else {
-        (void)ui_assets_load_image(&s_icon_dsc[idx], s_icon_path[idx]);
-        lv_image_set_src(card->wait_icon, &s_icon_dsc[idx]);
+        set_image(card->wait_icon, &s_icon_dsc[idx], s_icon_path[idx]);
 
         (void)snprintf(buf, sizeof(buf), "CURRENT MODE: %s", s_mode_name[idx]);
         lv_label_set_text(card->wait_mode, buf);

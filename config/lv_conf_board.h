@@ -4,7 +4,7 @@
  * 与 config/lv_conf.h（PC/SDL2）的区别：
  *   - 显示改用 /dev/fb0，软件绘制
  *   - 不依赖 SDL2
- *   - 触摸暂未接入（EVDEV 需要目标 sysroot 带 libevdev，后续按需打开）
+ *   - 演示面板通过 Linux evdev 接收触摸或鼠标输入
  *
  * 用法：cmake -B build-board -S . -DCARMW_PLATFORM=BOARD ...
  */
@@ -51,12 +51,10 @@
 #define LV_USE_PERF_MONITOR_POS LV_ALIGN_BOTTOM_RIGHT
 #define LV_USE_PERF_MONITOR_LOG_MODE 0
 
-/* ---------------- 文件系统：读取 assets 下的 PNG 图片 ---------------- */
-#define LV_USE_FS_STDIO 1
+/* A: 由 ui_asset_fs.c 注册，直接读取程序内的图片。 */
+#define LV_USE_FS_STDIO 0
 #define LV_USE_LODEPNG 1
-#define LV_FS_STDIO_LETTER 'A'
-#define LV_FS_STDIO_PATH "./assets"
-#define LV_FS_STDIO_CACHE_SIZE 8192
+#define LV_USE_GIF 1
 
 /* ---------------- 字体 ---------------- */
 /* ui_settings_cjk uses compressed glyph bitmaps. */
@@ -81,7 +79,7 @@
 /* One complete 1920x720 transition fits; ordinary updates still draw dirty areas. */
 #define LV_LINUX_FBDEV_BUFFER_SIZE 720
 #define LV_LINUX_FBDEV_MMAP 1
-#define LV_USE_EVDEV 0
+#define LV_USE_EVDEV 1
 
 /* ---------------- 构建裁剪 ---------------- */
 #define LV_BUILD_EXAMPLES 0

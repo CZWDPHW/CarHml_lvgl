@@ -2,6 +2,7 @@
 #include "lvgl.h"
 #include "ui/ui_fonts.h"
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 static const lv_font_t *cjk_font_for(const lv_font_t *original)
 {
@@ -22,19 +23,19 @@ static const char *english_text_for(const char *original)
 {
     static const char *const labels[][2] = {
         {"ELECTRIC POWER STEERING", "EPS"}, {"NORMAL", "Normal"}, {"SPORT", "Sport"},
-        {"ACTIVE TRACE CONTROL", "Active Curve"}, {"ACTIVE ENGINE BRAKE", "Active Brake"},
-        {"DRIVER ASSIST", "Driver Assist"}, {"PARKING ASSIST", "Park Assist"},
-        {"CHASSIS CONTROL", "Chassis Control"}, {"MOVING OBJECT", "Moving Obj"},
-        {"FRONT RADAR", "Front Radar"}, {"REAR RADAR", "Rear Radar"},
-        {"REAR CROSS TRAFFIC", "Rear Cross Traffic Alert"}, {"DISPLAY", "Disp"},
-        {"RADAR VOLUME", "Radar Vol"}, {"RADAR DISTANCE", "Radar Dist"},
+        {"ACTIVE TRACE CONTROL", "Active curve"}, {"ACTIVE ENGINE BRAKE", "Active brake"},
+        {"DRIVER ASSIST", "Driver assist"}, {"PARKING ASSIST", "Park assist"},
+        {"CHASSIS CONTROL", "Chassis control"}, {"MOVING OBJECT", "Moving obj"},
+        {"FRONT RADAR", "Front radar"}, {"REAR RADAR", "Rear radar"},
+        {"REAR CROSS TRAFFIC", "Rear cross traffic alert"}, {"DISPLAY", "Disp"},
+        {"RADAR VOLUME", "Radar vol"}, {"RADAR DISTANCE", "Radar dist"},
         {"LOW", "Low"}, {"MID", "Mid"}, {"HIGH", "High"},
-        {"NEAR", "Near"}, {"FAR", "Far"}, {"FRONT ONLY", "Front Only"},
+        {"NEAR", "Near"}, {"FAR", "Far"}, {"FRONT ONLY", "Front only"},
     };
     size_t length = strlen(original);
     while(length && original[length - 1U] == ' ') --length;
     for(size_t i = 0; i < sizeof(labels) / sizeof(labels[0]); ++i) {
-        if(strlen(labels[i][0]) == length && strncmp(original, labels[i][0], length) == 0)
+        if(strlen(labels[i][0]) == length && strncasecmp(original, labels[i][0], length) == 0)
             return labels[i][1];
     }
     return original;
@@ -175,6 +176,7 @@ static const struct { const char *source; ui_settings_text_id_t text; } words[] 
     {"MY CAR", UI_TEXT_MY_CAR},
     {"SYSTEM", UI_TEXT_SYSTEM},
     {"CONNECT", UI_TEXT_CONNECT},
+    {"VEHICLE COLOR", UI_TEXT_VEHICLE_COLOR},
     {"DIAL STYLE", UI_TEXT_DIAL_STYLE},
     {"UNITS", UI_TEXT_UNITS},
     {"CENTER CARDS", UI_TEXT_CENTER_CARDS},
@@ -223,7 +225,6 @@ static const struct { const char *source; ui_settings_text_id_t text; } words[] 
     {"4WD DISPLAY", UI_TEXT_4WD_DISPLAY},
     {"FUEL FILLER RIGHT", UI_TEXT_FUEL_FILLER_RIGHT},
     {"RIGHT HAND DRIVE", UI_TEXT_RIGHT_HAND_DRIVE},
-    {"LOGO: UNAVAILABLE", UI_TEXT_LOGO_UNAVAILABLE},
     {"PASSWORD", UI_TEXT_PASSWORD},
     {"WRONG PASSWORD", UI_TEXT_WRONG_PASSWORD},
     {"PLATFORM UNAVAILABLE", UI_TEXT_PLATFORM_UNAVAILABLE},
@@ -397,7 +398,9 @@ void ui_settings_translate(lv_obj_t *root, uint8_t language)
                 size_t longest = 0;
                 for(unsigned i = 0; i < sizeof(words)/sizeof(words[0]); ++i) {
                     size_t n = strlen(words[i].source);
-                    if(n > longest && strncmp(source, words[i].source, n) == 0 &&
+                    if(n > longest &&
+                       (source == saved->original || strchr(" (:/-", source[-1]) != NULL) &&
+                       strncasecmp(source, words[i].source, n) == 0 &&
                        (source[n] == '\0' || source[n] == ' ' || source[n] == ':' || source[n] == ')' ||
                         words[i].source[n - 1] == ' ')) {
                         longest = n;

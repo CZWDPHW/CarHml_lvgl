@@ -3,6 +3,18 @@
  */
 #include "ui/ui_common.h"
 
+#ifdef CARMW_EMBED_ASSETS
+void ui_asset_fs_init(void);
+#endif
+
+void ui_lv_init(void)
+{
+    lv_init();
+#ifdef CARMW_EMBED_ASSETS
+    ui_asset_fs_init();
+#endif
+}
+
 lv_obj_t *ui_page_create(lv_obj_t *parent)
 {
     lv_obj_t *page = lv_obj_create(parent);

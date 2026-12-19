@@ -36,7 +36,7 @@
 /* main.qml：车速低于 5 才允许打开设置 */
 #define SETTINGS_SPEED_LIMIT 5U
 
-static car_key_event_t s_events[CAR_LINK_KEY_DEPTH];
+static car_key_event_t s_events[CAR_LINK_KEY_DEPTH];// 按键队列
 
 /* 设置页是否可见（settingsPageOpen && speed < 5） */
 static bool settings_visible(void)
@@ -128,7 +128,7 @@ static bool map_key(const car_key_event_t *evt, ui_dispatch_ctx_t *ctx,
         ctx->style_switch = true;
         return false;
     case KEY_OK:
-        /* Qt：设置不可见且车速达标时打开；已打开则交给设置页（并重置计时） */
+        /*设置不可见且车速达标时打开；已打开则交给设置页（并重置计时） */
         if(ui_app_settings_is_open()) {
             *ui_code = UI_KEY_OK;
             return true;
@@ -188,7 +188,10 @@ size_t car_ui_key_dispatch(car_link_t *link, ui_dispatch_ctx_t *ctx)
     (void)dispatch_events(count, ctx);
     return count;
 }
-
+/*
+ * 批量处理按键。
+ * 返回已处理的按键数。
+ * */
 size_t car_ui_key_pump(car_link_t *link)
 {
     size_t count;

@@ -94,6 +94,10 @@ static uint8_t *model_index(ui_settings_state_t *state, const model_page_t *mode
 
 static bool model_item_visible(const model_item_t *item)
 {
+    if(item->text_id == UI_TEXT_DRV_DIGITAL_SPEED) {
+        const ui_style_desc_t *style = ui_app_current_style();
+        return style && style->node->has_digital_speed_setting;
+    }
     return item->feature_bit == 0U || feature_on(item->feature_bit);
 }
 

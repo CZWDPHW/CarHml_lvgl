@@ -44,24 +44,28 @@ void car_settings_reset(car_settings_t *settings)
     settings->values.dark_mode = 0U;
     settings->values.center_card_mask = CAR_SETTINGS_CARD_DEFAULT;
     settings->values.out_temperature = 0U; /* Qt OutTemperatureOnOff 缺省 false */
+    settings->values.digital_speed_on = 1U;
     settings->values.gear_on = 1U;         /* Qt gearOnOff 缺省 true */
     settings->values.avg_fuel_on = 0U;     /* Qt avgFuelOnOff 缺省 false */
     /* Qt GlobalData.items：白天/黑夜亮度缺省 100 */
     settings->values.daylight = 100U;
     settings->values.nightlight = 100U;
     settings->values.speed_limit_on = 0U;  /* Qt speedlimitOnOff 缺省 false */
+    settings->values.speed_limit_value = 120U; /* Qt SpeedLimitValue 缺省 120 */
     settings->values.eco_indicator = 1U;   /* Qt ecoindicator 缺省 true */
     settings->values.eco_or_fuel = 1U;     /* Qt ecoOrfuel 缺省 true（油门引导/圆环） */
     settings->values.radar_on = 1U;        /* Qt radaronoff 实为雷达开启，缺省 true */
     settings->values.show_4h = 0U;         /* Qt show4h 缺省 false */
+    settings->values.boot_logo_on = 1U;
     settings->values.car_color_rgb = UINT32_C(0x004a6b);
     /* Qt EcoavgShow 的 historyModel 初始为 9.0 / 10.5 / 8.0 / 9.2 */
+    settings->values.eco_best_x10 = CAR_SETTINGS_ECO_HISTORY_SCALE_X10;
     settings->values.eco_history_x10[0] = 90U;
     settings->values.eco_history_x10[1] = 105U;
     settings->values.eco_history_x10[2] = 80U;
     settings->values.eco_history_x10[3] = 92U;
     (void)snprintf(settings->values.dial_style,
-                   sizeof(settings->values.dial_style), "%s", "forester1");
+                   sizeof(settings->values.dial_style), "%s", "violet_twin");
 }
 
 /* 里程/温度只有公制、英制两档 */
@@ -230,7 +234,8 @@ static void parse_line(car_settings_t *settings, char *line)
     }
     else if(strcmp(key, "dial_style") == 0) {
         (void)copy_style_id(settings->values.dial_style,
-                            sizeof(settings->values.dial_style), value);
+                            sizeof(settings->values.dial_style),
+                            strcmp(value, "forester1") == 0 ? "violet_twin" : value);
     }
     else if(strcmp(key, "center_card_mask") == 0) {
         uint32_t parsed = 0U;
@@ -240,6 +245,7 @@ static void parse_line(car_settings_t *settings, char *line)
         }
     }
     else if(strcmp(key, "out_temperature") == 0 ||
+            strcmp(key, "digital_speed_on") == 0 ||
             strcmp(key, "gear_on") == 0 ||
             strcmp(key, "avg_fuel_on") == 0) {
         uint32_t parsed = 0U;
@@ -247,6 +253,9 @@ static void parse_line(car_settings_t *settings, char *line)
         if(parse_u32(value, &parsed) && parsed <= 1U) {
             if(key[0] == 'o') {
                 settings->values.out_temperature = (uint8_t)parsed;
+            }
+            else if(key[0] == 'd') {
+                settings->values.digital_speed_on = (uint8_t)parsed;
             }
             else if(key[0] == 'g') {
                 settings->values.gear_on = (uint8_t)parsed;
@@ -273,6 +282,13 @@ static void parse_line(car_settings_t *settings, char *line)
 
         if(parse_u32(value, &parsed) && parsed <= 1U) {
             settings->values.speed_limit_on = (uint8_t)parsed;
+        }
+    }
+    else if(strcmp(key, "speed_limit_value") == 0) {
+        uint32_t parsed = 0U;
+
+        if(parse_u32(value, &parsed) && parsed <= UINT8_MAX) {
+            settings->values.speed_limit_value = (uint8_t)parsed;
         }
     }
     else if(strcmp(key, "eco_indicator") == 0) {
@@ -309,6 +325,11 @@ static void parse_line(car_settings_t *settings, char *line)
             settings->values.car_color_rgb = parsed;
         }
     }
+    else if(strcmp(key, "boot_logo_on") == 0) {
+        uint32_t parsed;
+        if(parse_u32(value, &parsed) && parsed <= 1U)
+            settings->values.boot_logo_on = (uint8_t)parsed;
+    }
     else if(strcmp(key, "animation_style") == 0) {
         uint32_t parsed;
         if(parse_u32(value, &parsed) && parsed <= 1U) {
@@ -319,6 +340,12 @@ static void parse_line(car_settings_t *settings, char *line)
         uint32_t parsed;
         if(parse_u32(value, &parsed) && parsed <= 1U) {
             settings->values.right_hand_drive = (uint8_t)parsed;
+        }
+    }
+    else if(strcmp(key, "eco_best") == 0) {
+        uint32_t parsed;
+        if(parse_u32(value, &parsed) && parsed <= CAR_SETTINGS_ECO_HISTORY_SCALE_X10) {
+            settings->values.eco_best_x10 = (uint16_t)parsed;
         }
     }
     else if(strncmp(key, "eco_history", 11) == 0) {
@@ -371,6 +398,9 @@ bool car_settings_load(car_settings_t *settings, const char *path)
         return errno == ENOENT;
     }
 
+    uint16_t initial_history[CAR_SETTINGS_ECO_HISTORY_SLOTS];
+    memcpy(initial_history, settings->values.eco_history_x10, sizeof(initial_history));
+    settings->values.eco_best_x10 = UINT16_MAX;
     while(fgets(line, sizeof(line), fp) != NULL) {
         trim_eol(line);
         parse_line(settings, line);
@@ -382,6 +412,18 @@ bool car_settings_load(car_settings_t *settings, const char *path)
     }
 
     (void)fclose(fp);
+
+    /* Older files stored only the four bars. Ignore the untouched demo history. */
+    if(settings->values.eco_best_x10 == UINT16_MAX) {
+        settings->values.eco_best_x10 = CAR_SETTINGS_ECO_HISTORY_SCALE_X10;
+        if(memcmp(initial_history, settings->values.eco_history_x10, sizeof(initial_history)) != 0) {
+            for(unsigned i = 0; i < CAR_SETTINGS_ECO_HISTORY_SLOTS; ++i) {
+                uint16_t value = settings->values.eco_history_x10[i];
+                if(value && value < settings->values.eco_best_x10)
+                    settings->values.eco_best_x10 = value;
+            }
+        }
+    }
 
     /* 读入的值就是已保存状态 */
     settings->version = 0U;
@@ -531,6 +573,13 @@ bool car_settings_set_out_temperature(car_settings_t *settings, bool on)
                     CAR_SETTINGS_CHANGED_OUT_TEMP);
 }
 
+bool car_settings_set_digital_speed_on(car_settings_t *settings, bool on)
+{
+    if(settings == NULL) return false;
+    return set_flag(settings, &settings->values.digital_speed_on, on,
+                    CAR_SETTINGS_CHANGED_DIGITAL_SPEED);
+}
+
 bool car_settings_set_gear_on(car_settings_t *settings, bool on)
 {
     if(settings == NULL) {
@@ -583,6 +632,15 @@ bool car_settings_set_speed_limit_on(car_settings_t *settings, bool on)
                     CAR_SETTINGS_CHANGED_SPEED_LIMIT);
 }
 
+bool car_settings_set_speed_limit_value(car_settings_t *settings, uint8_t speed_kph)
+{
+    if(settings == NULL || settings->values.speed_limit_value == speed_kph) {
+        return false;
+    }
+    settings->values.speed_limit_value = speed_kph;
+    return mark_changed(settings, CAR_SETTINGS_CHANGED_SPEED_LIMIT);
+}
+
 bool car_settings_set_eco_indicator(car_settings_t *settings, bool on)
 {
     if(settings == NULL) {
@@ -608,6 +666,12 @@ bool car_settings_set_radar_on(car_settings_t *settings, bool on)
     }
     return set_flag(settings, &settings->values.radar_on, on,
                     CAR_SETTINGS_CHANGED_RADAR);
+}
+
+bool car_settings_set_boot_logo(car_settings_t *settings, bool on)
+{
+    return settings && set_flag(settings, &settings->values.boot_logo_on, on,
+                                CAR_SETTINGS_CHANGED_BOOT_LOGO);
 }
 
 bool car_settings_set_animation_style(car_settings_t *settings, uint8_t style)
@@ -658,11 +722,14 @@ bool car_settings_eco_history_push(car_settings_t *settings, uint16_t avg_x10)
         hist[i] = hist[i + 1U];
     }
     hist[CAR_SETTINGS_ECO_HISTORY_SLOTS - 1U] = avg_x10;
+    if(avg_x10 != 0U && avg_x10 < settings->values.eco_best_x10) {
+        settings->values.eco_best_x10 = avg_x10;
+    }
 
     return mark_changed(settings, CAR_SETTINGS_CHANGED_ECO_HISTORY);
 }
 
-/* Qt resetAllData：4 条历史与最佳值一起清零 */
+/* Qt resetAllData：清空历史，最佳值恢复到初始量程。 */
 bool car_settings_eco_history_reset(car_settings_t *settings)
 {
     bool dirty = false;
@@ -671,6 +738,10 @@ bool car_settings_eco_history_reset(car_settings_t *settings)
         return false;
     }
 
+    if(settings->values.eco_best_x10 != CAR_SETTINGS_ECO_HISTORY_SCALE_X10) {
+        settings->values.eco_best_x10 = CAR_SETTINGS_ECO_HISTORY_SCALE_X10;
+        dirty = true;
+    }
     for(uint8_t i = 0U; i < CAR_SETTINGS_ECO_HISTORY_SLOTS; ++i) {
         if(settings->values.eco_history_x10[i] != 0U) {
             settings->values.eco_history_x10[i] = 0U;
@@ -801,13 +872,16 @@ static bool write_config(const char *path, const char *tmp_path,
                    "dial_style=%s\n"
                    "center_card_mask=%lu\n"
                    "out_temperature=%u\n"
+                   "digital_speed_on=%u\n"
                    "gear_on=%u\n"
                    "avg_fuel_on=%u\n"
                    "daylight=%u\n"
                    "nightlight=%u\n"
                    "speed_limit_on=%u\n"
+                   "speed_limit_value=%u\n"
                    "eco_indicator=%u\n"
                    "eco_or_fuel=%u\n"
+                   "eco_best=%u\n"
                    "eco_history0=%u\n"
                    "eco_history1=%u\n"
                    "eco_history2=%u\n"
@@ -817,6 +891,7 @@ static bool write_config(const char *path, const char *tmp_path,
                    "car_color_rgb=%lu\n"
                    "right_hand_drive=%u\n"
                    "animation_style=%u\n"
+                   "boot_logo_on=%u\n"
                    "connect_enabled=%u\n"
                    "connect_mode=%u\n"
                    "language=%u\nfactory_features=%u\ntire_on=%u\ndoor_on=%u\nfuel_filler_right=%u\nfuel_tank=%u\n",
@@ -827,13 +902,16 @@ static bool write_config(const char *path, const char *tmp_path,
                    (unsigned)values->dark_mode, values->dial_style,
                    (unsigned long)values->center_card_mask,
                    (unsigned)values->out_temperature,
+                   (unsigned)values->digital_speed_on,
                    (unsigned)values->gear_on,
                    (unsigned)values->avg_fuel_on,
                    (unsigned)values->daylight,
                    (unsigned)values->nightlight,
                    (unsigned)values->speed_limit_on,
+                   (unsigned)values->speed_limit_value,
                    (unsigned)values->eco_indicator,
                    (unsigned)values->eco_or_fuel,
+                   (unsigned)values->eco_best_x10,
                    (unsigned)values->eco_history_x10[0],
                    (unsigned)values->eco_history_x10[1],
                    (unsigned)values->eco_history_x10[2],
@@ -843,6 +921,7 @@ static bool write_config(const char *path, const char *tmp_path,
                    (unsigned long)values->car_color_rgb,
                    (unsigned)values->right_hand_drive,
                    (unsigned)values->animation_style,
+                   (unsigned)values->boot_logo_on,
                    (unsigned)values->connect_enabled,
                    (unsigned)values->connect_mode,
                    (unsigned)values->language, (unsigned)values->factory_features,

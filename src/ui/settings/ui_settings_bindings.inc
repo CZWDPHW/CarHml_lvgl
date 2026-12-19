@@ -181,6 +181,13 @@ static const model_item_t model_bindings[UI_SETTINGS_ITEM_COUNT] = {
         .set_local = car_settings_set_gear_on,
         .local_default = 1,
     },
+    [UI_SETTINGS_DRV_DIGITAL_SPEED] = {
+        .text_id = UI_TEXT_DRV_DIGITAL_SPEED,
+        .kind = MODEL_LOCAL,
+        .local_offset = offsetof(car_settings_values_t, digital_speed_on),
+        .set_local = car_settings_set_digital_speed_on,
+        .local_default = 1,
+    },
     [UI_SETTINGS_DRV_AVG_FUEL] = {
         .text_id = UI_TEXT_DRV_AVG_FUEL,
         .kind = MODEL_LOCAL,

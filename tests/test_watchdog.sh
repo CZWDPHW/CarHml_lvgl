@@ -29,6 +29,7 @@ STUB
 cat > "$TEST_ROOT/bin/cp" <<'STUB'
 #!/bin/sh
 if [ -f "$WD_CASE/fail-copy" ]; then exit 1; fi
+if [ -f "$WD_CASE/corrupt-copy" ]; then echo incomplete > "$2"; exit 0; fi
 exec "$REAL_CP" "$@"
 STUB
 chmod 755 "$TEST_ROOT/bin/"*
@@ -102,7 +103,7 @@ run
 assert_trace 'A B '
 [ "$(cat "$CAR_APP_HOME/boot_flag")" = 1 ]
 
-# Both versions assert after startup: recover the USB program and its assets.
+# Both versions assert after startup. Ignore any legacy USB assets.
 new_case
 app "$CAR_APP_HOME/car_A" A 46 76
 app "$CAR_APP_HOME/car_B" B 46 76
@@ -112,15 +113,17 @@ echo resource > "$CAR_USB_ROOT/volume one/assets/image.txt"
 run
 assert_trace 'A B USB '
 [ "$(cat "$CAR_APP_HOME/boot_flag")" = 0 ]
-[ "$(cat "$CAR_APP_HOME/assets/image.txt")" = resource ]
+[ ! -e "$CAR_APP_HOME/assets" ]
 cmp "$CAR_APP_HOME/car_A" "$CAR_USB_ROOT/volume one/car_dashboard_hml"
 
-# Both crash: restore the binary and resources from USB, with MD5 validation.
+# Both crash: verify the binary and leave the rollback version's assets alone.
 new_case
 app "$CAR_APP_HOME/car_A" A 0
 app "$CAR_APP_HOME/car_B" B 0
 app "$CAR_USB_ROOT/volume one/car_dashboard_hml" USB 10
 md5sum "$CAR_USB_ROOT/volume one/car_dashboard_hml" > "$CAR_USB_ROOT/volume one/car_dashboard_hml.md5"
+mkdir "$CAR_APP_HOME/assets"
+echo original > "$CAR_APP_HOME/assets/image.txt"
 mkdir "$CAR_USB_ROOT/volume one/assets"
 echo resource > "$CAR_USB_ROOT/volume one/assets/image.txt"
 # A stale interrupted copy must not permanently prevent recovery.
@@ -128,7 +131,8 @@ echo incomplete > "$CAR_APP_HOME/car_A.recovery-new"
 run
 assert_trace 'A B USB '
 [ "$(cat "$CAR_APP_HOME/boot_flag")" = 0 ]
-[ "$(cat "$CAR_APP_HOME/assets/image.txt")" = resource ]
+[ "$(cat "$CAR_APP_HOME/assets/image.txt")" = original ]
+[ "$(cat "$CAR_APP_HOME/car_dashboard_hml.md5")" = "$(cut -d ' ' -f1 "$CAR_USB_ROOT/volume one/car_dashboard_hml.md5")" ]
 cmp "$CAR_APP_HOME/car_A" "$CAR_USB_ROOT/volume one/car_dashboard_hml"
 ! [ -e "$CAR_APP_HOME/car_A.recovery-new" ]
 
@@ -176,11 +180,31 @@ assert_trace 'A B '
 cmp "$CAR_APP_HOME/car_A" "$WD_CASE/original"
 ! [ -e "$CAR_APP_HOME/car_A.recovery-new" ]
 
+# A short copy that reports success must still fail the local checksum.
+new_case
+app "$CAR_USB_ROOT/volume one/car_dashboard_hml" USB 10
+md5sum "$CAR_USB_ROOT/volume one/car_dashboard_hml" > "$CAR_USB_ROOT/volume one/car_dashboard_hml.md5"
+touch "$WD_CASE/corrupt-copy"
+run
+assert_trace ''
+[ ! -e "$CAR_APP_HOME/car_A" ]
+[ ! -e "$CAR_APP_HOME/car_A.recovery-new" ]
+
 # No USB payload: keep waiting rather than manufacturing an application.
 new_case
 run
 assert_trace ''
 ! [ -e "$CAR_APP_HOME/car_A" ]
+[ "$(cat "$CAR_APP_HOME/boot_flag")" = 0 ]
+
+# First boot defaults to A. An empty USB file must not replace it on failure.
+new_case
+rm "$CAR_APP_HOME/boot_flag"
+app "$CAR_APP_HOME/car_A" A 0
+: > "$CAR_USB_ROOT/volume one/car_dashboard_hml"
+run
+assert_trace 'A '
+[ -s "$CAR_APP_HOME/car_A" ]
 
 # Preserve the upgrade reboot request; do not treat exit 75 as a broken image.
 new_case

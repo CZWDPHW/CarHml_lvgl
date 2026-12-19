@@ -127,5 +127,5 @@ static void password_create(ui_settings_page_t *page)
     }
     page->password_ok = make_row(page->password_bg, 372, 65, 90, 60, "OK");
     page->password_back = make_row(page->password_list, PASSWORD_X, PASSWORD_H,
-                                   PASSWORD_W, ROW_H, "BACK");
+                                   PASSWORD_W, ROW_H, "Back");
 }

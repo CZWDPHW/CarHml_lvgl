@@ -1,5 +1,6 @@
 #include "test_util.h"
 
+#include "ui/ui_common.h"
 #include "ui/SpeedDial/speed_forester1.h"
 #include "ui/RotationDial/rotate_forester1.h"
 #include "ui/ui_app.h"
@@ -158,6 +159,7 @@ static void test_components(void)
             speed_forester1_apply(&speed, 100, false);
             rotate_forester1_apply(&rotate, 2000);
         }
+        CHECK(speed.dial.band.lit_degrees == 75 && rotate.dial.band.lit_degrees == 48);
         check_angle(&speed.dial, -1200);
         check_angle(&rotate.dial, 1320);
         CHECK(lv_anim_count_running() == baseline);
@@ -166,6 +168,7 @@ static void test_components(void)
         CHECK(strcmp(lv_label_get_text(speed.labels[5]), "90") == 0);
         advance(100);
         check_angle(&speed.dial, -1484);
+        CHECK(speed.dial.band.lit_degrees == 47);
         speed_forester1_apply(&speed, 200, true);
         rotate_forester1_apply(&rotate, 8000);
         advance(40);
@@ -197,7 +200,7 @@ static void test_page_lifecycle(lv_display_t *display)
     view.state.speed_rpm.engine_rpm = 2000;
     CHECK(ui_app_init());
     for(unsigned i = 0; i < 3; ++i) {
-        CHECK(ui_app_set_style("forester1"));
+        CHECK(ui_app_set_style("violet_twin"));
         ui_app_apply(&view);
         /* Exercise deletion before the first flush and during both sweep legs. */
         if(i > 0) {
@@ -218,7 +221,7 @@ static void test_page_lifecycle(lv_display_t *display)
         view.state.speed_rpm.engine_rpm = 2000;
         ui_app_apply(&view);
     }
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     CHECK(lv_anim_count_running() == baseline);
     ui_app_deinit();
     CHECK(lv_anim_count_running() == baseline);
@@ -235,6 +238,22 @@ static void count_flush(lv_display_t *display, const lv_area_t *area, uint8_t *m
     lv_display_flush_ready(display);
 }
 
+/* 按表盘单位定位指针，避免把背景图或中间卡片的子对象当作指针。 */
+static lv_obj_t *violet_needle(lv_obj_t *page, const char *unit)
+{
+    for(uint32_t i = 0; i < lv_obj_get_child_count(page); ++i) {
+        lv_obj_t *face = lv_obj_get_child(page, i);
+        if(!has_text(face, unit)) continue;
+        for(uint32_t j = 0; j < lv_obj_get_child_count(face); ++j) {
+            lv_obj_t *img = lv_obj_get_child(face, j);
+            if(lv_obj_check_type(img, &lv_image_class) &&
+               lv_image_src_get_type(lv_image_get_src(img)) == LV_IMAGE_SRC_VARIABLE)
+                return img;
+        }
+    }
+    return NULL;
+}
+
 static void test_driving(lv_display_t *display)
 {
     static uint32_t buf[1920 * 180];
@@ -244,23 +263,28 @@ static void test_driving(lv_display_t *display)
     view.has_data = true;
     view.state.speed_rpm.valid = true;
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     lv_obj_t *page = ui_app_current_root();
-    lv_obj_t *speed = lv_obj_get_child(lv_obj_get_child(page, 0), 1);
-    lv_obj_t *rpm = lv_obj_get_child(lv_obj_get_child(page, 1), 1);
+    lv_obj_t *speed = violet_needle(page, "km/h");
+    lv_obj_t *rpm = violet_needle(page, "RPMx");
+    CHECK(speed && rpm && speed != rpm);
+    if(!speed || !rpm) {
+        ui_app_deinit();
+        return;
+    }
 
     lv_refr_now(display);
-    CHECK(lv_image_get_rotation(speed) == 1650 && lv_image_get_rotation(rpm) == 1800);
+    CHECK(lv_image_get_rotation(speed) == 2400 && lv_image_get_rotation(rpm) == 2400);
     advance(400);
-    CHECK(lv_image_get_rotation(speed) > 1650 && lv_image_get_rotation(rpm) < 1800);
+    CHECK(lv_image_get_rotation(speed) == lv_image_get_rotation(rpm) && lv_image_get_rotation(speed) != 2400);
     advance(400);
-    CHECK(lv_image_get_rotation(speed) == 150 && lv_image_get_rotation(rpm) == 3480);
+    CHECK(lv_image_get_rotation(speed) == 1200 && lv_image_get_rotation(rpm) == 1200);
     advance(400);
     view.state.speed_rpm.speed_kph = 32;
     view.state.speed_rpm.engine_rpm = 900;
     ui_app_apply(&view);
     advance(400);
-    CHECK(lv_image_get_rotation(speed) == 1890 && lv_image_get_rotation(rpm) == 1584);
+    CHECK(lv_image_get_rotation(speed) == 2720 && lv_image_get_rotation(rpm) == 2670);
 
     for(unsigned i = 0; i < 30; ++i) {
         int32_t previous_speed = lv_image_get_rotation(speed);
@@ -272,7 +296,7 @@ static void test_driving(lv_display_t *display)
         lv_refr_now(display);
         if(i > 0) {
             CHECK(lv_image_get_rotation(speed) > previous_speed);
-            CHECK(lv_image_get_rotation(rpm) < previous_rpm);
+            CHECK(lv_image_get_rotation(rpm) > previous_rpm);
         }
     }
     advance(100);
@@ -296,12 +320,47 @@ static void test_driving(lv_display_t *display)
     ui_app_apply(&view);
     lv_refr_now(display);
     CHECK(flushed_pixels == 0);
+    view.state.digital_speed_on = true;
+    view.state.units.valid = true;
+    view.state.units.mile = true;
+    view.state.speed_rpm.speed_kph = 100;
+    ui_app_apply(&view);
+    advance(100);
+    CHECK(has_text(lv_obj_get_parent(speed), "62") && has_text(lv_obj_get_parent(speed), "mph"));
+    CHECK(has_text(lv_obj_get_parent(speed), "160"));
+    CHECK(lv_image_get_rotation(speed) == 3330);
+    view.state.speed_rpm.speed_kph = 300;
+    view.state.speed_rpm.engine_rpm = 9300;
+    ui_app_apply(&view);
+    advance(100);
+    CHECK(lv_image_get_rotation(speed) == 1200 && lv_image_get_rotation(rpm) == 1200);
+    CHECK(has_text(lv_obj_get_parent(rpm), "9.3"));
+    view.state.coolant.valid = true;
+    view.state.coolant.celsius = 60;
+    view.state.coolant.percent = view.state.fuel.percent = 50;
+    view.state.fuel.valid = true;
+    ui_app_apply(&view);
+    CHECK(has_text(lv_obj_get_parent(speed), "50%"));
+    CHECK(has_text(lv_obj_get_parent(speed), "E") && has_text(lv_obj_get_parent(speed), "F"));
+    CHECK(has_text(lv_obj_get_parent(rpm), "C") && has_text(lv_obj_get_parent(rpm), "H"));
+    /* Violet 的水温刻度显示百分比，切换温度单位时保持不变。 */
+    CHECK(has_text(lv_obj_get_parent(rpm), "50%"));
+    view.state.units.fahrenheit = true;
+    ui_app_apply(&view);
+    CHECK(has_text(lv_obj_get_parent(rpm), "50%"));
+    CHECK(has_text(lv_obj_get_parent(rpm), "C") && has_text(lv_obj_get_parent(rpm), "H"));
+    view.state.coolant.display = CAR_COOLANT_SHOW_ERROR;
+    ui_app_apply(&view);
+    CHECK(has_text(lv_obj_get_parent(rpm), "ERR"));
+    view.state.coolant.display = CAR_COOLANT_SHOW_UNKNOWN;
+    ui_app_apply(&view);
+    CHECK(has_text(lv_obj_get_parent(rpm), "--"));
     ui_app_deinit();
 }
 
 int main(void)
 {
-    lv_init();
+    ui_lv_init();
     lv_display_t *display = lv_display_create(1920, 720);
     if(display == NULL) return 1;
     test_driving(display);

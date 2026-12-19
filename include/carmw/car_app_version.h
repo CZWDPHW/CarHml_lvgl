@@ -1,0 +1,7 @@
+#ifndef CARMW_CAR_APP_VERSION_H
+#define CARMW_CAR_APP_VERSION_H
+
+#define CAR_APP_VERSION "1.1.02"
+#define CAR_APP_UPDATE_DATE "2026-12-01"
+
+#endif

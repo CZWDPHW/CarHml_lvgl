@@ -14,6 +14,7 @@
 #define LV_USE_STDLIB_STRING LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
 #define LV_DPI_DEF 130
+#define LV_DEF_REFR_PERIOD 16 /* Match the board's animation and display cadence. */
 
 /* ---------------- 绘制 ---------------- */
 #define LV_USE_DRAW_SW 1
@@ -31,6 +32,7 @@
 /* ---------------- 文件系统：读取 assets 下的 PNG 图片 ---------------- */
 #define LV_USE_FS_STDIO 1
 #define LV_USE_LODEPNG 1
+#define LV_USE_GIF 1
 #define LV_FS_STDIO_LETTER 'A'
 #define LV_FS_STDIO_PATH "./assets"
 #define LV_FS_STDIO_CACHE_SIZE 0

@@ -33,6 +33,11 @@ void ui_app_deinit(void);
  */
 bool ui_app_set_style(const char *id);
 
+#ifdef CARMW_PLATFORM_PC
+/* F5 重新读取磁盘图片，重建当前仪表样式并恢复最近一次车况。 */
+bool ui_app_reload_images(void);
+#endif
+
 /* 按注册表顺序切到下一个样式（循环）；仅供 PC 演示/测试遍历全部样式 */
 bool ui_app_next_style(void);
 
@@ -66,10 +71,10 @@ void ui_app_apply(const car_state_view_t *view);
 void ui_app_handle_key(const ui_key_event_t *evt);
 
 /*
- * 设置菜单（Qt settingStackView 覆盖层）。首次打开时创建，随 ui_app 销毁，
+ * 设置菜单（settingStackView 覆盖层）。首次打开时创建，随 ui_app 销毁，
  * 层级状态跨样式切换保留在这里。
- *   打开：Qt 23 在车速 < 5 时设置 settingsPageOpen；
- *   关闭：Qt reSettings（13 在根页 / 8 秒无按键 / 车速超门限后按键）。
+ *   打开： 23 在车速 < 5 时设置 settingsPageOpen；
+ *   关闭： reSettings（13 在根页 / 8 秒无按键 / 车速超门限后按键）。
  */
 void ui_app_settings_set_settings(car_settings_t *settings);
 /* 注入设置页的命令通道（板端为 car_link_exec，PC 演示可传 NULL） */
@@ -87,6 +92,8 @@ void ui_app_settings_open(void);
 void ui_app_settings_close(void);
 /* 设置值变化后刷新显示（notify 回调里调用） */
 void ui_app_settings_refresh(void);
+void ui_app_boot_logo_error(void);
+void ui_app_settings_activity(void);
 /* 中心卡片可见位图（CAR_SETTINGS_CARD_*）；未注入设置时返回 Qt 缺省 */
 uint32_t ui_app_center_card_mask(void);
 /* 13：返回上一级，根页则关闭；返回 true 表示本次按键已被设置页处理 */
@@ -115,7 +122,8 @@ void ui_app_demo_connect(uint8_t state, const char *mode_text,
  * 进入会话后雷达覆盖层隐藏。6.6 真实 SDK 接入前由演示“已连接”模拟。
  */
 void ui_app_set_carplay_active(bool active);
- 
+
+
 #ifdef __cplusplus
 }
 #endif

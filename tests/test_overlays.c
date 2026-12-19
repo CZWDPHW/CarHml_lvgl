@@ -1,5 +1,6 @@
 #include "test_util.h"
 
+#include "carmw/car_app_version.h"
 #include "carmw/car_link.h"
 #include "carmw/car_port_memory.h"
 #include "carmw/car_protocol.h"
@@ -132,7 +133,7 @@ static void test_tire_style_switch(void)
 
     car_state_init(&st);
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     ev = ui_session_tire_event();
 
     /* 场景一：t=0 异常 → 4s 切走 → 6s 切回，仍按 t=10s 关闭 */
@@ -143,7 +144,7 @@ static void test_tire_style_switch(void)
     lv_tick_inc(4000);
     CHECK(ui_app_set_style("general1"));
     lv_tick_inc(2000);
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     CHECK(ov_tire_event_is_active(ev));      /* 6s 时仍有效，只剩 4s */
     lv_tick_inc(3999);
     page_push_view(&st);
@@ -161,7 +162,7 @@ static void test_tire_style_switch(void)
     page_push_view(&st);
     CHECK(!ov_tire_event_is_active(ev));
     CHECK(ui_app_set_style("general1"));
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     CHECK(!ov_tire_event_is_active(ev));
 
     /* 场景三：切走期间收到新的相同异常帧，只按最新事件剩余有效期显示 */
@@ -175,7 +176,7 @@ static void test_tire_style_switch(void)
     page_push_view(&st);                     /* 样式切走期间仍消费快照 */
     CHECK(ov_tire_event_is_active(ev));
     lv_tick_inc(1000);
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     lv_tick_inc(8999);
     page_push_view(&st);
     CHECK(ov_tire_event_is_active(ev));      /* t=14.999，按 5s 事件计 */
@@ -194,7 +195,7 @@ static void test_tire_style_switch(void)
     page_push_view(&st);
     CHECK(!ov_tire_event_is_active(ev));
     lv_tick_inc(1000);
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     CHECK(!ov_tire_event_is_active(ev));
 }
 
@@ -214,6 +215,18 @@ static lv_obj_t *page_child(lv_obj_t *parent, int32_t x, int32_t y,
         }
     }
 
+    return NULL;
+}
+
+/* 模式背景也占满屏幕，提示层需从上方的容器中定位。 */
+static lv_obj_t *page_tips(lv_obj_t *page)
+{
+    for(int32_t i = (int32_t)lv_obj_get_child_count(page) - 1; i >= 0; --i) {
+        lv_obj_t *obj = lv_obj_get_child(page, i);
+        if(lv_obj_check_type(obj, &lv_obj_class) &&
+           lv_obj_get_width(obj) == UI_DESIGN_W && lv_obj_get_height(obj) == UI_DESIGN_H &&
+           page_child(obj, 834, 253, 260, 280)) return obj;
+    }
     return NULL;
 }
 
@@ -390,8 +403,8 @@ static void test_system_version_settings(void)
     CHECK(strcmp(lv_label_get_text(page.version_values[1]), "MAIN-1") == 0);
     CHECK(strcmp(lv_label_get_text(page.version_values[2]), "CHIP-2") == 0);
     CHECK(strcmp(lv_label_get_text(page.version_values[3]), "WIRE-3") == 0);
-    CHECK(strcmp(lv_label_get_text(page.version_values[0]), "---") == 0);
-    CHECK(strcmp(lv_label_get_text(page.version_updated), "---") == 0);
+    CHECK(strcmp(lv_label_get_text(page.version_values[0]), CAR_APP_VERSION) == 0);
+    CHECK(strcmp(lv_label_get_text(page.version_updated), CAR_APP_UPDATE_DATE) == 0);
     CHECK(ui_settings_page_back(&page));
     CHECK(page.st.view == UI_SETTINGS_VIEW_SYSTEM);
     CHECK(lv_label_get_text(page.title)[0] == '\0');
@@ -454,17 +467,17 @@ static void test_overlay_composition(void)
     car_state_init(&st);
     ui_app_deinit();            /* 与 C1 用例隔离：重建舞台与样式页面 */
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     page = ui_app_current_root();
     CHECK(page != NULL);
     lv_obj_update_layout(page);   /* 坐标在布局更新后才可读取 */
 
     stack = page_child(page, 553, 140, 814, 509);
-    door = page_child(page, 620, 100, 720, 550);
+    door = page_child(page, 672, 212, 576, 336);
     tire = page_child(page, 554, 150, 814, 509);
     cruise = page_child(page, 660, 200, 600, 470);
     radar = page_child(page, 815, 160, 290, 430);
-    tips = page_child(page, 0, 0, 1920, 720);
+    tips = page_tips(page);
     CHECK(stack != NULL && door != NULL && tire != NULL &&
           cruise != NULL && radar != NULL && tips != NULL);
 
@@ -648,7 +661,10 @@ static void test_overlay_composition(void)
     CHECK(!lv_obj_has_flag(general, LV_OBJ_FLAG_HIDDEN)); /* 提示独立到期 */
     CHECK(!lv_obj_has_flag(stack, LV_OBJ_FLAG_HIDDEN));
 
-    lv_tick_inc(2000);
+    lv_tick_inc(2999);
+    page_push_view(&st);
+    CHECK(!lv_obj_has_flag(general, LV_OBJ_FLAG_HIDDEN));
+    lv_tick_inc(1);
     page_push_view(&st);
     CHECK(lv_obj_has_flag(general, LV_OBJ_FLAG_HIDDEN));
 
@@ -1071,24 +1087,19 @@ static void page_key(uint8_t code)
     ui_app_handle_key(&evt);
 }
 
-/*
- * C3-3：按页面注册表顺序访问 10 张中心卡片：
- *   0 导航车辆视图 / 1 行程数据 / 2 4x4-i / 3 胎压 / 4 底盘控制 /
- *   5 短期记忆 / 6 瞬时油耗 / 7 燃油经济性 / 8 多媒体 / 9 互联信息
- */
+/* C3-3：Violet 的卡片顺序与设置位号一致，覆盖层不改变当前选择。 */
 static void test_card_cycle(void)
 {
     car_state_t st;
     lv_obj_t *page;
     lv_obj_t *stack;
-    lv_obj_t *cards[10];
+    lv_obj_t *cards[CAR_SETTINGS_CARD_COUNT];
     lv_obj_t *card0_after;
-    uint8_t unique = 1U;
 
     car_state_init(&st);
     ui_app_deinit();
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     page = ui_app_current_root();
     CHECK(page != NULL);
     page_push_view(&st);
@@ -1096,55 +1107,50 @@ static void test_card_cycle(void)
 
     stack = page_child(page, 553, 140, 814, 509);
     CHECK(stack != NULL);
-    CHECK(lv_obj_get_child_count(stack) == 10);
-    CHECK(page_child(stack, 87, 95, 660, 340) == first_visible_child(stack));
+    if(!stack) return;
+    CHECK(lv_obj_get_child_count(stack) == CAR_SETTINGS_CARD_COUNT);
+    CHECK(page_child(stack, 0, 0, 814, 509) == first_visible_child(stack));
 
-    /* 默认 mask 为 0x3FD（Qt），4X4-I 隐藏：顺序翻卡只会看到 9 张 */
-    cards[0] = first_visible_child(stack);
-    CHECK(cards[0] != NULL);
-    for(uint8_t i = 1U; i < 9U; ++i) {
-        page_key(UI_KEY_NEXT);
+    /* 先注入互联数据，再依次访问各卡，验证按需创建时每张卡的槽位稳定。 */
+    ui_app_demo_connect(1, "CarPlay", "Test");
+    for(uint8_t i = 0; i < CAR_SETTINGS_CARD_COUNT; ++i) {
+        if(i) page_key(UI_KEY_NEXT);
         cards[i] = first_visible_child(stack);
-        CHECK(cards[i] != NULL);
+        CHECK(cards[i] && cards[i] == lv_obj_get_child(stack, i));
+        for(uint8_t j = 0; j < CAR_SETTINGS_CARD_COUNT; ++j)
+            CHECK(lv_obj_has_flag(lv_obj_get_child(stack, j), LV_OBJ_FLAG_HIDDEN) == (j != i));
     }
-    for(uint8_t i = 0U; i < 9U; ++i) {
-        for(uint8_t j = (uint8_t)(i + 1U); j < 9U; ++j) {
-            if(cards[i] == cards[j]) {
-                unique = 0U;
-            }
-        }
-    }
-    CHECK(unique);
 
-    /* 右越界回到第 0 张，左越界回到最后一张（下标 9 的 CONNECT） */
+    /* 互联和导航之间双向循环。 */
     page_key(UI_KEY_NEXT);
-    CHECK(first_visible_child(stack) == cards[0]);
+    CHECK(first_visible_child(stack) == cards[CAR_CARD_NAV]);
     page_key(UI_KEY_PREV);
-    CHECK(first_visible_child(stack) == cards[8]);
+    CHECK(first_visible_child(stack) == cards[CAR_CARD_CONNECT]);
 
-    /* 覆盖层退出后恢复同一张卡片（从最后一张顺序走 3 次到下标 2 行程） */
+    /* 车门覆盖层激活时按键不应切走短期记忆。 */
     for(uint8_t i = 0U; i < 3U; ++i) {
         page_key(UI_KEY_NEXT);
     }
-    CHECK(first_visible_child(stack) == cards[2]);
+    CHECK(first_visible_child(stack) == cards[CAR_CARD_SHORT_TERM]);
     state_set_door(&st, true);
     page_push_view(&st);
     CHECK(lv_obj_has_flag(stack, LV_OBJ_FLAG_HIDDEN));
+    page_key(UI_KEY_NEXT);
     state_set_door(&st, false);
     page_push_view(&st);
     CHECK(!lv_obj_has_flag(stack, LV_OBJ_FLAG_HIDDEN));
-    CHECK(first_visible_child(stack) == cards[2]);
+    CHECK(first_visible_child(stack) == cards[CAR_CARD_SHORT_TERM]);
 
     /* 样式往返后新页面从第 0 张开始，左右切换仍循环 */
     CHECK(ui_app_set_style("general1"));
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     page = ui_app_current_root();
     CHECK(page != NULL);
     lv_obj_update_layout(page);
     stack = page_child(page, 553, 140, 814, 509);
     CHECK(stack != NULL);
     card0_after = first_visible_child(stack);
-    CHECK(card0_after == page_child(stack, 87, 95, 660, 340));
+    CHECK(card0_after == page_child(stack, 0, 0, 814, 509));
     page_key(UI_KEY_PREV);
     CHECK(first_visible_child(stack) != card0_after);
     page_key(UI_KEY_NEXT);
@@ -1183,29 +1189,19 @@ static lv_obj_t *row_value(lv_obj_t *prefix)
 
 static void check_restored_state(lv_obj_t *page)
 {
-    lv_obj_t *gear = page_child(page, 920, 564, 90, 90);
-    lv_obj_t *dial = page_child(page, 166, 79, 620, 620);
-    lv_obj_t *fuel = page_child(page, 1589, 295, 250, 368);
+    lv_obj_t *gear = page_child(page, 842, 648, 236, 56);
+    lv_obj_t *dial = page_child(page, 56, 38, 660, 660);
     lv_obj_t *odo = find_label_text(page, "ODO:");
     lv_obj_t *range = find_label_text(page, "RANGE: ");
-    lv_obj_t *label140;
-
-    CHECK(gear != NULL && dial != NULL && fuel != NULL);
-    CHECK(odo != NULL && range != NULL);
-
-    CHECK(find_label_text(gear, "D") != NULL);
-
-    label140 = find_label_text(dial, "140");
-    CHECK(label140 != NULL);
-    CHECK(lv_obj_get_style_text_font(label140, 0) == UI_KONEXY(24));
-    CHECK(lv_obj_get_style_transform_scale_x(label140, 0) == 307);
-    CHECK(find_label_text(dial, "km/h") != NULL);
-
+    CHECK(gear && dial && odo && range);
+    if(!gear || !dial || !odo || !range) return;
+    lv_obj_t *selected = lv_obj_get_child(gear, -1);
+    CHECK(lv_obj_get_x(selected) == 3 * 58 && find_label_text(selected, "D"));
+    CHECK(find_label_text(dial, "137"));
+    CHECK(find_label_text(dial, "km/h"));
+    CHECK(find_label_text(dial, "25%"));
     CHECK(strcmp(lv_label_get_text(row_value(odo)), "5000 KM") == 0);
     CHECK(strcmp(lv_label_get_text(row_value(range)), "300 KM") == 0);
-
-    /* 油量 25%：刻度窗 130×210，y = 318 + (108-318)×25/100 = 266 */
-    CHECK(page_child(fuel, 100, 266, 130, 210) != NULL);
 }
 
 /*
@@ -1234,34 +1230,34 @@ static void test_state_restore(void)
 
     ui_app_deinit();
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     page = ui_app_current_root();
     CHECK(page != NULL);
     page_push_view(&st);
     lv_obj_update_layout(page);
     check_restored_state(page);
 
-    /* 0x1C 一次性提示：2s 到期后关闭 */
+    /* 0x1C 一次性提示在 3 秒后关闭。 */
     car_state_warn_event_push(&st, 23U);
     page_push_view(&st);
-    tips = page_child(page, 0, 0, 1920, 720);
+    tips = page_tips(page);
     CHECK(tips != NULL);
     general = page_child(tips, 834, 253, 260, 280);
     CHECK(general != NULL);
     CHECK(!lv_obj_has_flag(general, LV_OBJ_FLAG_HIDDEN));
 
-    lv_tick_inc(2000);
+    lv_tick_inc(3000);
     page_push_view(&st);
     CHECK(lv_obj_has_flag(general, LV_OBJ_FLAG_HIDDEN));
 
     /* 往返期间同一快照会被立即补发，重建页面不得重放已消费事件 */
     CHECK(ui_app_set_style("general1"));
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     page = ui_app_current_root();
     CHECK(page != NULL);
     lv_obj_update_layout(page);
     check_restored_state(page);
-    tips = page_child(page, 0, 0, 1920, 720);
+    tips = page_tips(page);
     general = page_child(tips, 834, 253, 260, 280);
     CHECK(general != NULL);
     CHECK(lv_obj_has_flag(general, LV_OBJ_FLAG_HIDDEN));
@@ -1310,7 +1306,7 @@ static void test_style_cycles(void)
     timer_cold = count_timers();
 
     CHECK(ui_app_set_style("general1"));
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     obj_warm = count_objects(lv_screen_active());
     timer_warm = count_timers();
     printf("C3资源趋势：冷启动对象=%u 定时器=%u；首次往返后对象=%u 定时器=%u\n",
@@ -1319,7 +1315,7 @@ static void test_style_cycles(void)
 
     for(uint16_t i = 0U; i < 100U; ++i) {
         CHECK(ui_app_set_style("general1"));
-        CHECK(ui_app_set_style("forester1"));
+        CHECK(ui_app_set_style("violet_twin"));
     }
 
     obj_100 = count_objects(lv_screen_active());
@@ -1344,7 +1340,7 @@ static void test_app_lifecycle(void)
     CHECK(ui_app_current_style() == NULL);
 
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     page = ui_app_current_root();
     CHECK(page != NULL);
     page_push_view(&st);
@@ -1357,7 +1353,7 @@ static void test_app_lifecycle(void)
     CHECK(ui_app_current_root() == NULL);
 
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     page = ui_app_current_root();
     CHECK(page != NULL);
     page_push_view(&st);
@@ -1843,13 +1839,13 @@ static void test_fuel_threshold(lv_obj_t *parent)
 
     fuel_forester1_apply(&f, 26U);
     CHECK(!f.low);
-    CHECK(strstr((const char *)lv_image_get_src(f.tick.img),
-                 "fuel1_white_tick.png") != NULL);
+    const char *src = lv_image_get_src(f.tick.img);
+    CHECK(src && strstr(src, "fuel1_white_tick.png") != NULL);
 
     fuel_forester1_apply(&f, 25U);
     CHECK(f.low);
-    CHECK(strstr((const char *)lv_image_get_src(f.tick.img),
-                 "fuel1_white_tick.png") == NULL);
+    src = lv_image_get_src(f.tick.img);
+    CHECK(src && strstr(src, "fuel1_tick.png") != NULL);
 
     /* 缓存：仍为红色时不换图，但液面数值继续更新 */
     fuel_forester1_apply(&f, 24U);
@@ -1875,10 +1871,16 @@ static void test_short_term(lv_obj_t *parent)
 {
     short_term_card_t card = {0};
     car_state_t st;
+    lv_obj_t *fuel_name;
 
     CHECK(short_term_card_create(&card, parent));
+    fuel_name = lv_obj_get_child(lv_obj_get_parent(card.value[3]), 0);
+    CHECK(!lv_obj_is_visible(fuel_name));
+    CHECK(!lv_obj_is_visible(card.value[3]));
+    CHECK(!lv_obj_is_visible(card.fuel_unit));
 
     car_state_init(&st);
+    st.avg_fuel_on = true;
     st.trip.valid = true;
     st.trip.distance_km = 100U;
     st.trip.avg_speed_kph = 50U;
@@ -1891,11 +1893,30 @@ static void test_short_term(lv_obj_t *parent)
     short_term_card_apply(&card, &st);
     CHECK(strcmp(lv_label_get_text(card.value[3]), "0") == 0);
     CHECK(strcmp(lv_label_get_text(card.fuel_unit), "L/100km") == 0);
+    lv_obj_update_layout(card.root);
+    CHECK(lv_obj_is_visible(fuel_name));
+    CHECK(lv_obj_is_visible(card.value[3]));
+    CHECK(lv_obj_is_visible(card.fuel_unit));
 
+    /* 没有有效行程数据时，关闭开关也应立即隐藏整行。 */
+    st.avg_fuel_on = false;
+    st.trip.valid = false;
+    short_term_card_apply(&card, &st);
+    CHECK(!lv_obj_is_visible(fuel_name));
+    CHECK(!lv_obj_is_visible(card.value[3]));
+    CHECK(!lv_obj_is_visible(card.fuel_unit));
+    CHECK(lv_obj_is_visible(card.value[2]));
+
+    st.avg_fuel_on = true;
+    st.trip.valid = true;
     st.units.fuel_unit = 1U;
     short_term_card_apply(&card, &st);
     CHECK(strcmp(lv_label_get_text(card.value[3]), "0") == 0);
     CHECK(strcmp(lv_label_get_text(card.fuel_unit), "km/L") == 0);
+    lv_obj_update_layout(card.root);
+    CHECK(lv_obj_is_visible(fuel_name));
+    CHECK(lv_obj_is_visible(card.value[3]));
+    CHECK(lv_obj_is_visible(card.fuel_unit));
 
     st.units.fuel_unit = 2U;
     short_term_card_apply(&card, &st);
@@ -1958,20 +1979,27 @@ static void test_short_term(lv_obj_t *parent)
     CHECK(strcmp(lv_label_get_text(card.value[0]), "100 km") == 0);
     CHECK(strcmp(lv_label_get_text(card.value[1]), "50 km/h") == 0);
 
+    st.avg_fuel_on = false;
+    short_term_card_apply(&card, &st);
+    CHECK(!lv_obj_is_visible(fuel_name));
+    CHECK(!lv_obj_is_visible(card.value[3]));
+    CHECK(!lv_obj_is_visible(card.fuel_unit));
+    CHECK(lv_obj_is_visible(card.value[2]));
+
     short_term_card_destroy(&card);
 }
 
 /*
- * 通用警告：0x1C 事件进入 ov_tips 的 FIFO 队列，
- * Qt showBriefly 未传 durationS，因此每条固定播放 2s。
+ * 通用警告：0x40 告警位图事件进入 ov_tips 的 FIFO 队列，
+ * 未传 durationS，因此每条固定播放 2s。
  */
 static void test_tips_warn(lv_obj_t *parent)
 {
     car_state_t st;
     ov_tips_t ov = {0};
     uint32_t dropped_before;
-    const uint8_t ev23[4] = {0x1CU, 0x00U, 23U, 1U};
-    const uint8_t ev27[4] = {0x1CU, 0x00U, 27U, 3U};
+    const uint8_t ev23[4] = {0x40U, 0x00U, 0x00U, 0x40U};
+    const uint8_t ev27[5] = {0x40U, 0x00U, 0x00U, 0x00U, 0x04U};
     const uint8_t lane[7] = {0x0EU, 0, 1, 0, 1, 3, 1};
     const uint8_t popup23[4] = {0x00U, 23U, 0x02U, 1U};
 
@@ -2073,8 +2101,8 @@ static void test_tips_warn(lv_obj_t *parent)
     CHECK(!ov.active);
     CHECK(ov.queue_count == 0U);
 
-    /* 0x1C 与 0x03 交错：同一快照内先补 0x1C，再判定 0x03 新帧 */
-    CHECK(car_decode_high_func(ev27, 4, &st));
+    /* 0x40 与 0x03 交错：同一快照内先补 0x40，再判定 0x03 新帧 */
+    CHECK(car_decode_high_func(ev27, sizeof(ev27), &st));
     CHECK(car_decode_popup(popup23, 4, &st));
     ov_tips_apply(&ov, &st, false);
     CHECK(ov.active);
@@ -2145,7 +2173,7 @@ static void test_tips_warn(lv_obj_t *parent)
 }
 
 /*
- * 端到端：编码后的 0x16/0x1C 真帧经内存端口 -> parser -> registry -> decode
+ * 端到端：编码后的 0x16/0x40 真帧经内存端口 -> parser -> registry -> decode
  * -> 状态快照 -> ov_tips，确认警告能从真实解析链进入 UI。
  */
 static void test_warn_end_to_end(lv_obj_t *parent)
@@ -2156,7 +2184,7 @@ static void test_warn_end_to_end(lv_obj_t *parent)
     car_state_view_t view;
     ov_tips_t ov = {0};
     uint8_t frame[64];
-    const uint8_t payload[4] = {0x1CU, 0x00U, 23U, 5U};
+    const uint8_t payload[4] = {0x40U, 0x00U, 0x00U, 0x40U};
     size_t flen;
 
     car_port_memory_attach(&port, &mem);
@@ -2244,7 +2272,20 @@ static void test_right_hand_drive(void)
     car_state_init(&st);
     CHECK(!st.right_hand_drive);
     CHECK(ov_door_create(&door, lv_screen_active()));
-    check_mirror_pixels(door.left_front, 0, 0, 720, 550);
+    check_mirror_pixels(door.left_front, 0, 0, 576, 336);
+    /* 首帧也可能是右舵且六个部件全开。 */
+    st.right_hand_drive = true;
+    st.doors.valid = st.doors.hood = st.doors.trunk = true;
+    st.doors.left_front = st.doors.right_front = true;
+    st.doors.left_rear = st.doors.right_rear = true;
+    ov_door_apply(&door, &st, false);
+    CHECK(ov_door_is_active(&door));
+    for(unsigned i = 0; i < 7; ++i) {
+        lv_obj_t *layer = lv_obj_get_child(door.root, i);
+        CHECK(!lv_obj_has_flag(layer, LV_OBJ_FLAG_HIDDEN));
+        CHECK(lv_image_get_scale(layer) == LV_SCALE_NONE);
+        CHECK(lv_image_src_get_type(lv_image_get_src(layer)) == LV_IMAGE_SRC_VARIABLE);
+    }
     for(unsigned hand = 0; hand < 2; ++hand) {
         st.right_hand_drive = hand != 0;
         for(unsigned bit = 0; bit < 6; ++bit) {
@@ -2263,7 +2304,7 @@ static void test_right_hand_drive(void)
                 CHECK(lv_obj_has_flag(layers[i], LV_OBJ_FLAG_HIDDEN) == (i != expected));
             }
             lv_obj_update_layout(door.root);
-            CHECK(lv_obj_get_x(door.root) == (hand ? 590 : 620));
+            CHECK(lv_obj_get_x(door.root) == 672);
             ov_door_apply(&door, &st, true);
             CHECK(!ov_door_is_active(&door));
         }
@@ -2295,7 +2336,7 @@ static void test_right_hand_drive(void)
 
     ui_app_deinit();
     CHECK(ui_app_init());
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     car_state_init(&st);
     st.turn.valid = true;
     st.turn.left = true;
@@ -2303,11 +2344,16 @@ static void test_right_hand_drive(void)
     lv_obj_t *page = ui_app_current_root();
     lv_obj_update_layout(page);
     lv_obj_t *stack = page_child(page, 553, 140, 814, 509);
-    lv_obj_t *clip = page_child(stack, 87, 95, 660, 340);
+    lv_obj_t *clip = page_child(stack, 0, 0, 814, 509);
     CHECK(clip != NULL);
-    lv_obj_t *mask = lv_obj_get_child(clip, -4);
-    check_mirror_pixels(mask, 0, 0, 413, 149);
-    lv_obj_set_pos(mask, 130, 65);
+    lv_obj_t *speed = page_child(page, 56, 38, 660, 660);
+    lv_obj_t *rpm = page_child(page, 1204, 38, 660, 660);
+    CHECK(speed && lv_obj_get_index(speed) > lv_obj_get_index(stack));
+    CHECK(rpm && lv_obj_get_index(rpm) > lv_obj_get_index(stack));
+    lv_obj_t *body = lv_obj_get_child(clip, 0);
+    CHECK(strcmp(lv_image_get_src(body), UI_IMG("SubaruForester/navigation/motion/body.png")) == 0);
+    check_mirror_pixels(body, 0, 0, lv_image_get_src_width(body), lv_image_get_src_height(body));
+    lv_obj_set_pos(body, 193, 125);
     for(unsigned hand = 0; hand < 3; ++hand) {
         st.right_hand_drive = hand == 1;
         page_push_view(&st);
@@ -2317,11 +2363,11 @@ static void test_right_hand_drive(void)
             CHECK(lv_image_src_get_type(lv_image_get_src(lv_obj_get_child(clip, i))) ==
                   (hand == 1 ? LV_IMAGE_SRC_VARIABLE : LV_IMAGE_SRC_FILE));
         lv_obj_update_layout(page);
-        CHECK(lv_obj_get_x(mask) == (hand == 1 ? 117 : 130));
-        CHECK(lv_obj_get_y(mask) == 65);
-        CHECK(lv_obj_get_x(lv_obj_get_child(clip, -2)) == (hand == 1 ? 173 : 337));
-        CHECK(lv_obj_get_x(lv_obj_get_child(clip, -1)) == (hand == 1 ? 71 : 474));
-        CHECK(page_child(page, 166, 79, 620, 620) != NULL);
+        CHECK(lv_obj_get_x(body) == 193);
+        CHECK(lv_obj_get_y(body) == 125);
+        CHECK(lv_obj_get_x(lv_obj_get_child(clip, -2)) == (hand == 1 ? 297 : 470));
+        CHECK(lv_obj_get_x(lv_obj_get_child(clip, -1)) == (hand == 1 ? 197 : 598));
+        CHECK(page_child(page, 56, 38, 660, 660) == speed);
         CHECK(find_label_text(page, "ODO:") != NULL);
     }
     /* 仅改变配置，沿实际刷新入口重放缓存快照，不发送新车况。 */
@@ -2354,11 +2400,11 @@ static void test_right_hand_drive(void)
     CHECK(car_settings_set_appearance(&settings, 0xFFFFFFU, true));
     ui_app_settings_refresh();
     CHECK(ui_app_set_style("general1"));
-    CHECK(ui_app_set_style("forester1"));
+    CHECK(ui_app_set_style("violet_twin"));
     page = ui_app_current_root();
     lv_obj_update_layout(page);
     stack = page_child(page, 553, 140, 814, 509);
-    clip = page_child(stack, 87, 95, 660, 340);
+    clip = page_child(stack, 0, 0, 814, 509);
     CHECK(lv_image_src_get_type(lv_image_get_src(lv_obj_get_child(clip, 0))) == LV_IMAGE_SRC_VARIABLE);
     ui_app_settings_set_settings(NULL);
     ui_app_deinit();
@@ -2390,7 +2436,9 @@ static void test_settings_models(void)
 
     const lv_obj_t *lists[] = {page.it_list, page.assist_list, page.eps_list,
         page.parking_list, page.chassis_list, page.drv_assist_list, page.drv_list,
-        page.eco_list, page.turn_list, page.wiper_list};
+        page.eco_list, page.turn_list, page.wiper_list,
+        page.vehicle_list, page.light_list, page.door_list};
+    _Static_assert(sizeof(lists) / sizeof(lists[0]) == UI_SETTINGS_MENU_COUNT, "Missing menu list");
     for(unsigned m = 0; m < UI_SETTINGS_MENU_COUNT; ++m) {
         const ui_settings_menu_t *menu = ui_settings_menu_get((ui_settings_menu_id_t)m);
         CHECK(lv_obj_get_child_count(lists[m]) == menu->count);
@@ -2437,7 +2485,8 @@ static void test_settings_models(void)
 
     car_parking_chassis_t pc = {.radar_volume = 2U};
     ui_settings_page_set_parking_chassis(&page, &pc);
-    page.st.parking_index = ui_settings_menu_index(UI_SETTINGS_MENU_PARKING, UI_SETTINGS_PARK_VOLUME);
+    uint8_t volume = ui_settings_menu_index(UI_SETTINGS_MENU_PARKING, UI_SETTINGS_PARK_VOLUME);
+    page.st.parking_index = volume;
     key.code = UI_KEY_OK;
     s_model_command_count = 0;
     CHECK(ui_settings_page_key(&page, &key));
@@ -2445,15 +2494,17 @@ static void test_settings_models(void)
     CHECK(s_model_command.cmd_id == 0x16U && s_model_command.op == CAR_OP_SET_GET);
     CHECK(s_model_command.len == 3U && s_model_command.payload[0] == 0x86U);
     CHECK(s_model_command.payload[1] == 17U && s_model_command.payload[2] == 0U);
-    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.parking_rows[ui_settings_menu_index(UI_SETTINGS_MENU_PARKING, UI_SETTINGS_PARK_VOLUME)], 1)), "High") == 0);
+    lv_obj_t *volume_label = volume == UI_SETTINGS_MENU_INDEX_NONE ? NULL
+                           : lv_obj_get_child(page.parking_rows[volume], 1);
+    CHECK(volume_label && strcmp(lv_label_get_text(volume_label), "High") == 0);
     pc.radar_volume = 0;
     ui_settings_page_set_parking_chassis(&page, &pc);
-    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.parking_rows[ui_settings_menu_index(UI_SETTINGS_MENU_PARKING, UI_SETTINGS_PARK_VOLUME)], 1)), "Low") == 0);
+    CHECK(volume_label && strcmp(lv_label_get_text(volume_label), "Low") == 0);
     settings.values.language = 0U;
     ui_settings_page_apply(&page);
     pc.radar_volume = 1U;
     ui_settings_page_set_parking_chassis(&page, &pc);
-    CHECK(strcmp(lv_label_get_text(lv_obj_get_child(page.parking_rows[ui_settings_menu_index(UI_SETTINGS_MENU_PARKING, UI_SETTINGS_PARK_VOLUME)], 1)), "中") == 0);
+    CHECK(volume_label && strcmp(lv_label_get_text(volume_label), "中") == 0);
     settings.values.language = 1U;
     ui_settings_page_apply(&page);
     page.st.parking_index = ui_settings_menu_index(UI_SETTINGS_MENU_PARKING, UI_SETTINGS_PARK_REAR_CROSS);
@@ -2506,9 +2557,10 @@ static void test_settings_models(void)
     ui_settings_page_set_cmd_cb(NULL);
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    lv_init();
+    bool cluster_only = argc == 2 && strcmp(argv[1], "--cluster") == 0;
+    ui_lv_init();
     /* 无窗口、无硬件的对象状态测试，不执行渲染。 */
     lv_display_t *display = lv_display_create(1920, 720);
     if(display == NULL) {
@@ -2516,23 +2568,27 @@ int main(void)
     }
     /* 不渲染像素：去掉刷新定时器，lv_timer_handler 只驱动被测闪烁定时器 */
     lv_display_delete_refr_timer(display);
-    test_tire(lv_screen_active());
-    test_lamp_states(lv_screen_active());
-    test_lamp_4h_gate(lv_screen_active());
-    test_lamp_auto_stop_gate(lv_screen_active());
-    test_lamp_blink(lv_screen_active());
-    test_cruise(lv_screen_active());
-    test_assist_lamp_gates(lv_screen_active());
-    test_driver_assist_gates(lv_screen_active());
-    test_speed_units(lv_screen_active());
-    test_range_units(lv_screen_active());
-    test_fuel_threshold(lv_screen_active());
-    test_short_term(lv_screen_active());
-    test_tips_warn(lv_screen_active());
-    test_warn_end_to_end(lv_screen_active());
+    if(!cluster_only) {
+        test_tire(lv_screen_active());
+        test_lamp_states(lv_screen_active());
+        test_lamp_4h_gate(lv_screen_active());
+        test_lamp_auto_stop_gate(lv_screen_active());
+        test_lamp_blink(lv_screen_active());
+        test_cruise(lv_screen_active());
+        test_assist_lamp_gates(lv_screen_active());
+        test_driver_assist_gates(lv_screen_active());
+        test_speed_units(lv_screen_active());
+        test_range_units(lv_screen_active());
+        test_fuel_threshold(lv_screen_active());
+        test_short_term(lv_screen_active());
+        test_tips_warn(lv_screen_active());
+        test_warn_end_to_end(lv_screen_active());
+    }
     test_tire_style_switch();
-    test_system_version_settings();
-    test_settings_models();
+    if(!cluster_only) {
+        test_system_version_settings();
+        test_settings_models();
+    }
     test_overlay_composition();
     test_card_cycle();
     test_state_restore();

@@ -80,6 +80,7 @@ bool short_term_card_create(short_term_card_t *card, lv_obj_t *parent)
     lv_obj_t *body;
     lv_obj_t *column;
     lv_obj_t *icon;
+    lv_obj_t *fuel_row;
 
     if(card == NULL) {
         return false;
@@ -115,9 +116,11 @@ bool short_term_card_create(short_term_card_t *card, lv_obj_t *parent)
     card->value[1] = row_create(column, "AVG SPEED ");
     card->value[2] = row_create(column, "DRIVE TIME ");
     card->value[3] = row_create(column, "AVG FUEL ");
+    fuel_row = lv_obj_get_parent(card->value[3]);
+    lv_obj_add_flag(fuel_row, LV_OBJ_FLAG_HIDDEN);
 
     /* 油耗单位：18 号，紧跟在数值后、下边距 4 */
-    card->fuel_unit = lv_label_create(lv_obj_get_parent(card->value[3]));
+    card->fuel_unit = lv_label_create(fuel_row);
     lv_label_set_text(card->fuel_unit, "L/100km");
     lv_obj_set_style_text_font(card->fuel_unit, UI_GEELY(18), 0);
     lv_obj_set_style_text_color(card->fuel_unit, lv_color_white(), 0);
@@ -143,7 +146,14 @@ void short_term_card_apply(short_term_card_t *card, const car_state_t *state)
     uint8_t fuel_unit;
     uint32_t avg = 0U;
 
-    if(card == NULL || state == NULL || !state->trip.valid) {
+    if(card == NULL || state == NULL) {
+        return;
+    }
+
+    /* 整行随开关显隐，包含标签、数值和单位。 */
+    lv_obj_set_flag(lv_obj_get_parent(card->value[3]), LV_OBJ_FLAG_HIDDEN,
+                    !state->avg_fuel_on);
+    if(!state->trip.valid) {
         return;
     }
 
@@ -197,16 +207,6 @@ void short_term_card_apply(short_term_card_t *card, const car_state_t *state)
     default:
         set_text(card->fuel_unit, "L/100km");
         break;
-    }
-
-    /* 平均油耗行：Qt 用 SettingsMgr.avgFuelOnOff 控制整行显隐 */
-    if(state->avg_fuel_on) {
-        lv_obj_remove_flag(card->value[3], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_remove_flag(card->fuel_unit, LV_OBJ_FLAG_HIDDEN);
-    }
-    else {
-        lv_obj_add_flag(card->value[3], LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(card->fuel_unit, LV_OBJ_FLAG_HIDDEN);
     }
 
     /* 平均油耗：<=0 → 0，>1200（120 L/100km）→ --.-，特殊值不参与倒数换算 */

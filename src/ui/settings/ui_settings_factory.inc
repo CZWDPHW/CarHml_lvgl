@@ -1,18 +1,89 @@
 /* Included by the settings page to share its command and row helpers. */
 static const char *const factory_names[] = {
-    "TOTAL MILEAGE", "FUEL TANK", "DATA DEBUG: UNAVAILABLE", "TIRE DISPLAY",
-    "CAR MODEL", "FUNCTION SWITCHES", "DOOR DISPLAY", "RADAR", "4WD DISPLAY",
-    "FUEL FILLER RIGHT", "RIGHT HAND DRIVE", "LOGO: UNAVAILABLE", "CONFIRM / BACK"
+    "Total mileage", "Fuel tank", "Data debug: unavailable", "Tire display",
+    "Car model", "Function switches", "Door display", "Radar", "4WD display",
+    "Fuel filler right", "Right hand drive", "Boot logo", "Confirm / back"
 };
+
+static ui_settings_logo_cb_t s_logo_cb;
+enum { FACTORY_LOGO_ROW = 11 };
+
+void ui_settings_page_set_logo_cb(ui_settings_logo_cb_t cb)
+{
+    s_logo_cb = cb;
+}
+
+static void logo_dialog_create(ui_settings_page_t *p)
+{
+    lv_obj_t *box = p->logo_dialog = make_list(p->body);
+    lv_obj_set_pos(box, 27, 12);
+    lv_obj_set_size(box, SETTINGS_W - 54, 242);
+    lv_obj_set_style_bg_color(box, lv_color_hex(0x102339), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_90, 0);
+    lv_obj_set_style_radius(box, 12, 0);
+    p->logo_message = make_label(box, "", UI_TEXT(26), UI_COLOR_WHITE);
+    p->logo_hint = make_label(box, "", UI_TEXT(26), UI_COLOR_WHITE);
+    lv_obj_align(p->logo_message, LV_ALIGN_TOP_MID, 0, 36);
+    lv_obj_align(p->logo_hint, LV_ALIGN_TOP_MID, 0, 90);
+    p->logo_ok = make_row(box, 60, 154, 190, ROW_H, "");
+    p->logo_cancel = make_row(box, 290, 154, 190, ROW_H, "");
+}
+
+static void logo_render(ui_settings_page_t *p)
+{
+    ui_logo_state_t state = p->st.logo_state;
+    bool confirm = state == UI_LOGO_CONFIRM, busy = state == UI_LOGO_UPDATING;
+    uint8_t lang = model_language();
+    ui_settings_text_id_t message = busy ? UI_TEXT_LOGO_UPDATING :
+        state == UI_LOGO_FAILED ? UI_TEXT_LOGO_FAILED :
+        s_settings && s_settings->values.boot_logo_on ? UI_TEXT_LOGO_DISABLE : UI_TEXT_LOGO_ENABLE;
+    lv_obj_remove_flag(p->logo_dialog, LV_OBJ_FLAG_HIDDEN);
+    ui_settings_label_set_id(p->logo_message, message, lang);
+    lv_obj_set_flag(p->logo_hint, LV_OBJ_FLAG_HIDDEN, !confirm && !busy);
+    ui_settings_label_set_id(p->logo_hint, busy ? UI_TEXT_LOGO_POWER : UI_TEXT_LOGO_RESTART, lang);
+    lv_obj_set_flag(p->logo_ok, LV_OBJ_FLAG_HIDDEN, !confirm);
+    lv_obj_set_flag(p->logo_cancel, LV_OBJ_FLAG_HIDDEN, busy);
+    lv_obj_set_x(p->logo_cancel, confirm ? 290 : 175);
+    ui_settings_label_set_id(lv_obj_get_child(p->logo_ok, 0), UI_TEXT_CONFIRM, lang);
+    ui_settings_label_set_id(lv_obj_get_child(p->logo_cancel, 0),
+                             confirm ? UI_TEXT_CANCEL : UI_TEXT_BACK, lang);
+    row_style(p->logo_ok, p->st.logo_confirm, true);
+    row_style(p->logo_cancel, !confirm || !p->st.logo_confirm, true);
+}
+
+static bool logo_key(ui_settings_page_t *p, uint8_t code)
+{
+    ui_settings_state_t *st = &p->st;
+    if(st->logo_state == UI_LOGO_UPDATING) return true;
+    if(st->logo_state == UI_LOGO_CONFIRM && (code == UI_KEY_UP || code == UI_KEY_DOWN ||
+       code == UI_KEY_LEFT || code == UI_KEY_RIGHT)) st->logo_confirm = !st->logo_confirm;
+    if(code != UI_KEY_OK) return true;
+    if(st->logo_state != UI_LOGO_CONFIRM || !st->logo_confirm || !s_settings) {
+        st->view = UI_SETTINGS_VIEW_FACTORY;
+        return true;
+    }
+    bool on = !s_settings->values.boot_logo_on;
+    if(!s_logo_cb) {
+        /* PC and board demo only change the in-memory preview. */
+        car_settings_set_boot_logo(s_settings, on);
+        st->view = UI_SETTINGS_VIEW_FACTORY;
+        return true;
+    }
+    st->logo_state = UI_LOGO_UPDATING;
+    ui_settings_page_apply(p);
+    lv_refr_now(NULL);
+    if(!s_logo_cb(on)) st->logo_state = UI_LOGO_FAILED;
+    return true;
+}
 static const char *const feature_names[] = {
-    "ELECTRIC POWER STEERING", "REMOTE ENGINE START", "SMART DOOR LOCK",
-    "SELECT UNLOCK", "EXTERNAL DOOR", "SINGLE DOOR UNLOCK", "HEADLIGHT SENSITIVITY",
-    "HEADLIGHT OFF DELAY", "EMERGENCY BRAKING", "REAR CROSS TRAFFIC ALERT", "AUTO STOP", "BACK"
+    "Electric power steering", "Remote engine start", "Smart door lock",
+    "Select unlock", "External door", "Single door unlock", "Headlight sensitivity",
+    "Headlight off delay", "Emergency braking", "Rear cross traffic alert", "Auto stop", "Back"
 };
 static const char *const language_names[] = {
     "Chinese", "English", "Traditional Chinese", "Russian", "Spanish", "German",
     "Turkish", "Korean", "French", "Italian", "Portuguese", "Bulgarian", "Polish",
-    "Romanian", "Dutch", "Czech", "Japanese", "Greek", "Arabic", "BACK"
+    "Romanian", "Dutch", "Czech", "Japanese", "Greek", "Arabic", "Back"
 };
 static unsigned factory_count(ui_settings_page_t *p)
 {
@@ -41,30 +112,36 @@ static void factory_render(ui_settings_page_t *p)
         case UI_SETTINGS_VIEW_LANGUAGE:
             enabled = i < 2 || i == 19;
             snprintf(text, sizeof(text), "%s%s%s", language_names[i],
-                !enabled ? " : UNSUPPORTED" : "", v && v->language == i ? " *" : "");
+                !enabled ? " : unsupported" : "", v && v->language == i ? " *" : "");
             break;
         case UI_SETTINGS_VIEW_FACTORY_ODO: {
             unsigned digits = 6;
             if(i < digits) snprintf(text, sizeof(text), "%u: %u", i + 1, p->st.factory_digits[i]);
             else snprintf(text, sizeof(text), "%s", i == digits ?
-                (p->st.factory_error ? "WRONG PASSWORD" : "CONFIRM") : "CANCEL / BACK");
+                (p->st.factory_error ? "Wrong password" : "Confirm") : "Cancel / back");
             break;
         }
         case UI_SETTINGS_VIEW_FACTORY_FEATURES:
             snprintf(text, sizeof(text), "%s%s%s", feature_names[i], i < 11 && v ?
-                ((v->factory_features & (1U << i)) ? " : ON" : " : OFF") : "",
-                i == 10 ? " (CONFIG ONLY)" : "");
+                ((v->factory_features & (1U << i)) ? " : on" : " : off") : "",
+                i == 10 ? " (config only)" : "");
             break;
         case UI_SETTINGS_VIEW_FACTORY_TANK:
-            snprintf(text, sizeof(text), "%s", i == 0 ? "57 L" : i == 1 ? "69 L" : "BACK");
+            snprintf(text, sizeof(text), "%s", i == 0 ? "57 L" : i == 1 ? "69 L" : "Back");
             enabled = i == 2 || s_cmd_cb;
             break;
         case UI_SETTINGS_VIEW_FACTORY_MODEL:
-            snprintf(text, sizeof(text), "%s", i == count - 1 ? "BACK" :
-                !p->factory_models.valid || !p->factory_models.parsed ? "NO MODEL DATA" : p->factory_models.entries[i].name);
+            snprintf(text, sizeof(text), "%s", i == count - 1 ? "Back" :
+                !p->factory_models.valid || !p->factory_models.parsed ? "No model data" : p->factory_models.entries[i].name);
             enabled = i == count - 1 || (s_cmd_cb && p->factory_models.valid && p->factory_models.parsed);
             break;
         default: {
+            if(i == FACTORY_LOGO_ROW) {
+                ui_settings_label_set_id(lv_obj_get_child(r, 0),
+                    v && v->boot_logo_on ? UI_TEXT_LOGO_ON : UI_TEXT_LOGO_OFF, model_language());
+                row_style(r, p->st.factory_index == i, v != NULL);
+                continue;
+            }
             int on = -1;
             if(v) {
                 if(i == 3) on = v->tire_on;
@@ -74,9 +151,9 @@ static void factory_render(ui_settings_page_t *p)
                 if(i == 9) on = v->fuel_filler_right;
                 if(i == 10) on = v->right_hand_drive;
             }
-            enabled = i != 2 && i != 11 && (s_cmd_cb || (i != 7 && i != 9));
+            enabled = i != 2 && (s_cmd_cb || (i != 7 && i != 9));
             snprintf(text, sizeof(text), "%s%s", factory_names[i],
-                !enabled && i != 2 && i != 11 ? " : UNAVAILABLE" : on < 0 ? "" : on ? " : ON" : " : OFF");
+                !enabled && i != 2 ? " : unavailable" : on < 0 ? "" : on ? " : on" : " : off");
             break;
         }
         }
@@ -96,6 +173,7 @@ static bool factory_key(ui_settings_page_t *p, uint8_t code)
         password_enter(p);
         return true;
     }
+    if(st->view == UI_SETTINGS_VIEW_FACTORY_LOGO) return logo_key(p, code);
     if(code == UI_KEY_UP || code == UI_KEY_DOWN) {
         if(digits && i < n) st->factory_digits[i] = (st->factory_digits[i] + (code == UI_KEY_UP ? 1 : 9)) % 10;
         else st->factory_index = (i + count + (code == UI_KEY_UP ? -1 : 1)) % count;
@@ -165,6 +243,11 @@ static bool factory_key(ui_settings_page_t *p, uint8_t code)
         }
         else if(i == 8) car_settings_set_show_4h(s_settings, !v->show_4h);
         else if(i == 10) car_settings_set_appearance(s_settings, v->car_color_rgb, !v->right_hand_drive);
+        else if(i == FACTORY_LOGO_ROW) {
+            st->view = UI_SETTINGS_VIEW_FACTORY_LOGO;
+            st->logo_state = UI_LOGO_CONFIRM;
+            st->logo_confirm = false;
+        }
     }
     return true;
 }

@@ -161,6 +161,22 @@ void lv_gif_resume(lv_obj_t * obj)
     lv_timer_resume(gifobj->timer);
 }
 
+void lv_gif_next_frame(lv_obj_t * obj)
+{
+    LV_ASSERT_OBJ(obj, MY_CLASS);
+    lv_gif_t * gifobj = (lv_gif_t *) obj;
+    if(gifobj->is_open && lv_timer_get_paused(gifobj->timer)) {
+        gif_next_frame_task_cb(gifobj->timer);
+    }
+}
+
+uint32_t lv_gif_get_frame_delay(lv_obj_t * obj)
+{
+    LV_ASSERT_OBJ(obj, MY_CLASS);
+    lv_gif_t * gifobj = (lv_gif_t *) obj;
+    return gifobj->is_open ? gifobj->gif.iFrameDelay : 0;
+}
+
 bool lv_gif_is_loaded(lv_obj_t * obj)
 {
     LV_ASSERT_OBJ(obj, MY_CLASS);

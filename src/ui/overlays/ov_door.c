@@ -1,7 +1,6 @@
 /*
  * ov_door.c - 覆盖层：车门状态
  *
- * 坐标：页面 (620,100)，七层图各 720×550（已按 Qt 的 DoorClip 预渲染）。
  * 显示条件：0x0B 门状态帧 valid 且左前/右前/左后/右后/后备箱/引擎盖任一打开。
  * 与 Qt 一致，非右舵：b0 左前、b1 右前、b2 左后、b3 右后、b4 后备箱、b5 引擎盖。
  */
@@ -11,10 +10,11 @@
 #include "ui/ui_theme.h"
 #include "ui/ui_assets.h"
 
-#define DOOR_X   620
-#define DOOR_Y   100
-#define DOOR_W   720
-#define DOOR_H   550
+/* 七张 PNG 共用相同画布，按原始像素叠放。 */
+#define DOOR_W        576
+#define DOOR_H        336
+#define DOOR_X        ((UI_DESIGN_W - DOOR_W) / 2)
+#define DOOR_Y        212
 
 /* 位图标志，用于跳过无变化的刷新 */
 #define ST_LF  0x01U
@@ -24,13 +24,14 @@
 #define ST_TRK 0x10U
 #define ST_HOOD 0x20U
 #define ST_SHOW 0x80U
+/* 可见时至少有一个门位为 1，此值可用作首次刷新标记。 */
+#define ST_UNSET ST_SHOW
 
 static lv_obj_t *door_image(lv_obj_t *parent, const char *path)
 {
     lv_obj_t *img = lv_image_create(parent);
 
     lv_image_set_src(img, path);
-    lv_obj_set_pos(img, 0, 0);
 
     return img;
 }
@@ -45,7 +46,7 @@ bool ov_door_create(ov_door_t *ov, lv_obj_t *parent)
     lv_obj_set_size(ov->root, DOOR_W, DOOR_H);
     lv_obj_set_pos(ov->root, DOOR_X, DOOR_Y);
 
-    /* 图层顺序与 Qt 声明顺序一致：底图 → 前盖 → 左前 → 左后 → 右前 → 右后 → 后备箱 */
+    /* 图层顺序：底图 → 前盖 → 左前 → 左后 → 右前 → 右后 → 后备箱 */
     ov->bg = door_image(ov->root, UI_IMG("Door/Style2/ov_bg.png"));
     ov->hood = door_image(ov->root, UI_IMG("Door/Style2/ov_front.png"));
     ov->left_front = door_image(ov->root, UI_IMG("Door/Style2/ov_left_front.png"));
@@ -64,7 +65,7 @@ bool ov_door_create(ov_door_t *ov, lv_obj_t *parent)
     lv_obj_add_flag(ov->root, LV_OBJ_FLAG_HIDDEN);
 
     ov->active = 0U;
-    ov->last_state = 0xFFU;
+    ov->last_state = ST_UNSET;
 
     return true;
 }
@@ -119,9 +120,7 @@ void ov_door_apply(ov_door_t *ov, const car_state_t *state, bool suppressed)
         bits = (uint8_t)((bits & 0xF0U) | ((bits & 0x05U) << 1) |
                          ((bits & 0x0AU) >> 1) | 0x40U);
     }
-    if(((bits ^ ov->last_state) & 0x40U) != 0U || ov->last_state == 0xFFU) {
-        /* Qt mirror around width=590, then Translate(100): 620+590+100-720. */
-        lv_obj_set_x(ov->root, state->right_hand_drive ? 590 : DOOR_X);
+    if(((bits ^ ov->last_state) & 0x40U) != 0U || ov->last_state == ST_UNSET) {
         for(uint32_t i = 0; i < lv_obj_get_child_count(ov->root); ++i) {
             if(!ui_assets_mirror_image(lv_obj_get_child(ov->root, i),
                                        state->right_hand_drive, 0, 0, DOOR_W, DOOR_H)) mirrored = false;
@@ -131,7 +130,7 @@ void ov_door_apply(ov_door_t *ov, const car_state_t *state, bool suppressed)
         return;
     }
 
-    ov->last_state = mirrored ? bits : 0xFFU;
+    ov->last_state = mirrored ? bits : ST_UNSET;
     ov->active = show;
 
     set_visible(ov->root, show);
@@ -154,6 +153,6 @@ void ov_door_destroy(ov_door_t *ov)
         lv_obj_delete(ov->root);
         ov->root = NULL;
         ov->active = 0U;
-        ov->last_state = 0xFFU;
+        ov->last_state = ST_UNSET;
     }
 }

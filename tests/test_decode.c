@@ -17,10 +17,15 @@ void test_decode_suite(void)
         CHECK(st.speed_rpm.speed_kph == 120);
         CHECK(st.speed_rpm.engine_rpm == 5000);
 
-        /* 转速越界 -> 拒收，且不能污染已有状态 */
-        const uint8_t bad[4] = {0x00, 0x78, 0x27, 0x11}; /* 10001 rpm */
-        CHECK(!car_decode_speed_rpm(bad, 4, &st));
+        /* 越界转速只影响本字段，车速可以继续变化。 */
+        const uint8_t bad[4] = {0x00, 0xA0, 0x27, 0x11}; /* 160 km/h, 10001 rpm */
+        CHECK(car_decode_speed_rpm(bad, 4, &st));
+        CHECK(st.speed_rpm.speed_kph == 160);
         CHECK(st.speed_rpm.engine_rpm == 5000);
+
+        const uint8_t limit[4] = {0, 0, 0x27, 0x10}; /* 0 km/h, 10000 rpm */
+        CHECK(car_decode_speed_rpm(limit, 4, &st));
+        CHECK(st.speed_rpm.speed_kph == 0 && st.speed_rpm.engine_rpm == 10000);
 
         /* 超量程车速被夹到 500 */
         const uint8_t fast[4] = {0x0F, 0xA0, 0x00, 0x10}; /* 4000 km/h */
@@ -419,11 +424,11 @@ void test_decode_suite(void)
         CHECK(strcmp(st.func_config.text, "HELLO") == 0);
     }
 
-    /* ---- 0x1C 警告事件：textID 大端，0xFFFF 归零，进入有界事件队列 ---- */
+    /* ---- 0x40 告警位图：data[1..] 每字节 8 位，LSB 优先，id 从 1 递增 ---- */
     {
-        const uint8_t warn[4] = {0x1CU, 0x00U, 23U, 5U};
-        const uint8_t ff[4] = {0x1CU, 0xFFU, 0xFFU, 0U};
-        const uint8_t short_frame[3] = {0x1CU, 0x00U, 23U};
+        const uint8_t warn[4] = {0x40U, 0x00U, 0x00U, 0x40U}; /* 第 23 位 */
+        const uint8_t multi[2] = {0x40U, 0x05U};               /* id 1、3 */
+        const uint8_t short_frame[1] = {0x40U};
         uint8_t i;
 
         car_state_init(&st);
@@ -433,22 +438,22 @@ void test_decode_suite(void)
         CHECK(st.warn_events.items[0].seq == 1U);
         CHECK(st.warn_events.seq == 1U);
 
-        /* 0xFFFF 是 Qt 的"无 ID"取值，统一映射为 0 */
-        CHECK(car_decode_high_func(ff, 4, &st));
-        CHECK(st.warn_events.count == 2U);
-        CHECK(st.warn_events.items[1].text_id == 0U);
-        CHECK(st.warn_events.items[1].seq == 2U);
+        /* 同字节多位置位：按位序各产生一条事件 */
+        CHECK(car_decode_high_func(multi, 2, &st));
+        CHECK(st.warn_events.count == 3U);
+        CHECK(st.warn_events.items[1].text_id == 1U);
+        CHECK(st.warn_events.items[2].text_id == 3U);
 
-        /* 长度不足的 0x1C 不产生事件（仍按 high_func 子帧记录） */
-        CHECK(car_decode_high_func(short_frame, 3, &st));
-        CHECK(st.warn_events.count == 2U);
-        CHECK(st.warn_events.seq == 2U);
+        /* 只有子命令字节的短帧不产生事件（仍按 high_func 子帧记录） */
+        CHECK(car_decode_high_func(short_frame, 1, &st));
+        CHECK(st.warn_events.count == 3U);
+        CHECK(st.warn_events.seq == 3U);
 
-        /* 容量 8：继续压入 7 条，第 9 条挤掉最旧一条 */
-        for(i = 0U; i < 7U; ++i) {
-            const uint8_t extra[4] = {0x1CU, 0x00U, (uint8_t)(40U + i), 1U};
+        /* 容量 8：继续压入 6 条，第 9 条挤掉最旧一条 */
+        for(i = 0U; i < 6U; ++i) {
+            const uint8_t extra[2] = {0x40U, (uint8_t)(1U << i)};
 
-            CHECK(car_decode_high_func(extra, 4, &st));
+            CHECK(car_decode_high_func(extra, 2, &st));
         }
         CHECK(st.warn_events.seq == 9U);
         CHECK(st.warn_events.count == CAR_WARN_EVENT_QUEUE_MAX);

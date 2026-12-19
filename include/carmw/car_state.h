@@ -343,11 +343,11 @@ typedef struct {
     bool valid;
 } car_high_func_t;
 
-/* ---------------- 0x16/0x1C 警告文本事件 ----------------
+/* ---------------- 0x16/0x40 警告文本事件 ----------------
  *
- * Qt 的 0x1C 链：advance_parse -> Handler.js 0x1C -> GlobalData.messageNotify
+ * 0x40 链：advance_parse -> Handler.js 0x40 -> GlobalData.messageNotify
  *               -> main.qml onMessageNotify -> GeneralTipsWindow.showBriefly
- * showBriefly 使用默认 2s，不使用协议里的 showTime_s。
+ * showBriefly 未传 duration，使用默认 2s。
  *
  * 这里只保存"待 UI 消费"的有界事件队列：解码线程写，UI 线程通过
  * car_state_view_t 的整份拷贝读取。seq 单调递增，UI 用 seq > seen_seq
@@ -357,11 +357,11 @@ typedef struct {
 
 typedef struct {
     uint16_t text_id;
-    uint32_t seq;
+    uint32_t seq;// 事件号，单调递增，UI 用 seq > seen_seq 判断哪些事件还没显示过
 } car_warn_event_t;
 
 typedef struct {
-    car_warn_event_t items[CAR_WARN_EVENT_QUEUE_MAX];
+    car_warn_event_t items[CAR_WARN_EVENT_QUEUE_MAX]; // 待 UI 消费的事件队列
     uint8_t head;      /* 最旧一条的位置 */
     uint8_t count;     /* 当前条数 */
     uint32_t seq;      /* 已入队的事件总数（同时作为最新事件号） */
@@ -522,7 +522,6 @@ typedef struct {
 } car_func_config_t;
 
 /* ---------------- 聚合状态 ---------------- */
-
 typedef struct {
     car_init_t init;
     car_warnings_t warnings;
@@ -543,7 +542,7 @@ typedef struct {
     car_car_model_t car_model;
     car_coolant_t coolant;
     car_high_func_t high_func;
-    car_warn_events_t warn_events; /* 0x1C 警告事件队列，UI 按 seq 消费 */
+    car_warn_events_t warn_events; /* 高配0x40 警告事件队列，UI 按 seq 消费 */
     car_warn_tone_t warn_tone;
     car_backlight_t backlight;
     uint8_t drive_mode;
@@ -562,31 +561,32 @@ typedef struct {
     car_units_t units;
     car_hud_t hud;
     car_func_config_t func_config;
-    /* 车身颜色：Qt SettingsMgr.carColor 的本地映射，不由串口帧产生 */
+    /* 车身颜色： SettingsMgr.carColor 的本地映射，不由串口帧产生 */
     car_color_t car_color;
     /* Qt SettingsMgr.rightHandDrive，本地显示配置，默认左舵。 */
     bool right_hand_drive;
-    /* 车外温度显隐：Qt SettingsMgr.outTemperature 的本地映射，缺省关闭 */
+    /* 车外温度显隐： SettingsMgr.outTemperature 的本地映射，缺省关闭 */
     bool outside_temp_on;
-    /* 档位显隐：Qt SettingsMgr.gearOnOff 的本地映射，缺省开启 */
+    bool digital_speed_on;
+    /* 档位显隐： SettingsMgr.gearOnOff 的本地映射，缺省开启 */
     bool gear_on;
-    /* 中心卡片平均油耗显隐：Qt SettingsMgr.avgFuelOnOff 的本地映射，缺省关闭 */
+    /* 中心卡片平均油耗显隐： SettingsMgr.avgFuelOnOff 的本地映射，缺省关闭 */
     bool avg_fuel_on;
-    /* ECO 指示：Qt SettingsMgr.ecoIndicator，与 0x0F 的 ecoEnable 共同决定图标 */
+    /* ECO 指示： SettingsMgr.ecoIndicator，与 0x0F 的 ecoEnable 共同决定图标 */
     bool eco_indicator;
     /*
-     * ECO 卡形态：Qt SettingsMgr.ecoOrfuel。
+     * ECO 卡形态： SettingsMgr.ecoOrfuel。
      * true = 油门引导（圆环），false = 油耗（水平刻度）；
-     * Qt EcoShow：showCircularMode = ecoIndicator && ecoOrfuel && ecoEnable。
+     * EcoShow：showCircularMode = ecoIndicator && ecoOrfuel && ecoEnable。
      */
     bool eco_or_fuel;
     /*
-     * 背光亮度 0~100：Qt GlobalData.items.daylightvalue / nightlightvalue。
+     * 背光亮度 0~100： GlobalData.items.daylightvalue / nightlightvalue。
      * current_mode 0=白天 1=黑夜，MCU 背光帧到达前先按白天处理。
      */
     uint8_t daylight;
     uint8_t nightlight;
-    /* 超速报警开关：Qt SettingsMgr.speedlimitOnOff */
+    /* 超速报警开关 SettingsMgr.speedlimitOnOff */
     bool speed_limit_on;
     /* 驾驶辅助三项：MCU 回读的真实状态，不由本地翻转 */
     car_driver_assist_t driver_assist;
@@ -594,23 +594,23 @@ typedef struct {
     car_vehicle_setting_t vehicle_setting;
     /* 驻车辅助 / 底盘控制：MCU 回读真实状态 */
     car_parking_chassis_t parking_chassis;
-    /* 雷达显示开关：Qt SettingsMgr.radaronoff（实为“雷达开启”），缺省开启 */
+    /* 雷达显示开关SettingsMgr.radaronoff（实为“雷达开启”），缺省开启 */
     bool radar_on;
     bool factory_hide_tire;
     bool factory_hide_door;
-    /* 四驱灯/提示可见性：Qt SettingsMgr.show4h，缺省关闭 */
+    /* 四驱灯/提示可见性： SettingsMgr.show4h，缺省关闭 */
     bool show_4h;
-    /* 自动启停灯可见性：Qt SettingsMgr.enableAutoStop，缺省关闭 */
+    /* 自动启停灯可见性： SettingsMgr.enableAutoStop，缺省关闭 */
     bool factory_auto_stop;
-    /* 互联（CarPlay/AA/HiCar）会话进行中：Qt GlobalData.items.carPlayModel */
+    /* 互联（CarPlay/AA/HiCar）会话进行中：GlobalData.items.carPlayModel */
     bool carplay_active;
-} car_state_t;//cmd_id
+} car_state_t;
 
 /* ---------------- 快照存储 ---------------- */
 
 typedef struct {
     car_lock_t lock;
-    car_state_t state;
+    car_state_t state;//所有状态
     uint64_t changed; /* 自上次 view 起的累计变更掩码 */
     uint32_t version; /* 每 apply 一次 +1 */
     bool has_data;

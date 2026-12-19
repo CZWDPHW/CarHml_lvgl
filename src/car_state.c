@@ -11,11 +11,12 @@ void car_state_init(car_state_t *state)
     memset(state, 0, sizeof(*state));
     state->coolant.display = CAR_COOLANT_SHOW_VALUE;
     state->gear.text[0] = '\0';
-    /* 车身颜色属设置项而非串口数据，缺省取 Qt SettingsManager 的默认值 */
+    /* 车身颜色属设置项而非串口数据，缺省取SettingsManager 的默认值 */
     state->car_color = car_color_default();
     /* Qt SettingsMgr.outTemperature 缺省 false，车外温度默认不显示 */
     state->outside_temp_on = false;
     /* Qt SettingsMgr.gearOnOff 缺省 true */
+    state->digital_speed_on = true;
     state->gear_on = true;
     /* Qt SettingsMgr.ecoIndicator 缺省 true */
     state->eco_indicator = true;
@@ -121,7 +122,7 @@ void car_state_warn_event_push(car_state_t *state, uint16_t text_id)
 
     slot = (uint8_t)((q->head + q->count) % CAR_WARN_EVENT_QUEUE_MAX);
     q->items[slot].text_id = text_id;
-    q->items[slot].seq = ++q->seq;
+    q->items[slot].seq = ++q->seq;//将事件号单调递增
     q->count = (uint8_t)(q->count + 1U);
 }
 

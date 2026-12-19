@@ -16,11 +16,12 @@ extern "C" {
 #endif
 
 typedef struct {
-    const char *id;              /* 样式标识，如 "forester1" */
+    const char *id;              /* 样式标识，如 "violet_twin" */
     const char *name;            /* 显示名称 */
     const char *vehicle;         /* Qt currentCarId 对应的车型标识 */
     bool available;              /* 该车型下已迁移并允许选择/切换 */
     const ui_node_vtbl_t *node;  /* 样式顶层组件 */
+    lv_point_t settings_pos;     /* 设置面板左上角在仪表画布中的坐标 */
 } ui_style_desc_t;
 
 /* 注册表中已登记的样式数量 */

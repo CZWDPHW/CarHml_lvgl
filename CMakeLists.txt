@@ -19,6 +19,17 @@ if(CARMW_PLATFORM STREQUAL "BOARD" AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "BOARD 平台使用 Linux framebuffer，目标系统必须是 Linux")
 endif()
 
+# Zig 0.13 omits ARM's xstatver.h. Its glibc wrappers pass version 0 instead
+# of 3, so the dashboard can run while lstat rejects every upgrade package.
+if(CARMW_PLATFORM STREQUAL "BOARD" AND CMAKE_C_COMPILER MATCHES "(^|/)zig(\\.exe)?$" AND
+   CMAKE_C_COMPILER_ARG1 MATCHES "arm(v[0-9]+[a-z]*)?-linux-gnu")
+    execute_process(COMMAND "${CMAKE_C_COMPILER}" version OUTPUT_VARIABLE zig_version
+        OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(zig_version MATCHES "^0\\.13\\.")
+        message(FATAL_ERROR "ARM glibc 文件检测需要正确的 stat ABI，请使用 Zig 0.14.1 或板端 GCC 工具链")
+    endif()
+endif()
+
 #在目标 CPU 上，未做优化的软件渲染速度过慢。
 #保留明确的 Debug/RelWithDebInfo 选项；未指定 BOARD 的构建采用默认配置
 if(CARMW_PLATFORM STREQUAL "BOARD" AND NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
@@ -60,6 +71,7 @@ target_compile_options(carmw PRIVATE ${CARMW_WARN_FLAGS})
 # ---------------------------------------------------------------------------
 if(UNIX)
     target_sources(carmw PRIVATE src/car_upgrade.c
+                                src/car_boot_logo.c
                                 src/port/car_port_posix.c
                                 src/car_settings_saver.c
                                 src/car_log_cleanup.c)
@@ -111,6 +123,24 @@ if(CARMW_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_upgrade_files.cmake)
 
     if(UNIX)
+        add_executable(carmw_boot_logo_tests tests/test_boot_logo.c)
+        target_link_libraries(carmw_boot_logo_tests PRIVATE carmw)
+        target_compile_options(carmw_boot_logo_tests PRIVATE ${CARMW_WARN_FLAGS})
+        add_test(NAME carmw_boot_logo COMMAND carmw_boot_logo_tests)
+        add_test(NAME carmw_boot_logo_script COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_update_bootlogo.sh
+            ${CMAKE_CURRENT_BINARY_DIR})
+        set_tests_properties(carmw_boot_logo_script PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
+
+        # PC builds normally use external assets. Also exercise the board's two-file layout.
+        add_executable(carmw_embedded_upgrade_tests tests/test_upgrade_files.c src/car_upgrade_files.c src/car_md5.c)
+        target_include_directories(carmw_embedded_upgrade_tests PRIVATE include)
+        target_compile_definitions(carmw_embedded_upgrade_tests PRIVATE CARMW_EMBED_ASSETS=1)
+        target_compile_options(carmw_embedded_upgrade_tests PRIVATE ${CARMW_WARN_FLAGS})
+        add_test(NAME carmw_embedded_upgrade COMMAND ${CMAKE_COMMAND}
+            -DTEST_EXE=$<TARGET_FILE:carmw_embedded_upgrade_tests>
+            -DTEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/upgrade-embedded-test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_upgrade_files.cmake)
+
         add_test(NAME carmw_watchdog COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_watchdog.sh
             ${CMAKE_CURRENT_BINARY_DIR}/watchdog-test)
         set_tests_properties(carmw_watchdog PROPERTIES WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
@@ -128,7 +158,7 @@ endif()
 # 可选：LVGL 9.5 仪表 UI
 #   CARMW_PLATFORM=PC    -> SDL2 窗口（桌面调试）
 #   CARMW_PLATFORM=BOARD -> /dev/fb0（板上运行，可交叉编译）
-# 平台差异只体现在 lv_conf 与链接库，源码通过 CARMW_PLATFORM_PC/BOARD 宏切换。
+# PC 从磁盘读图，BOARD 将图片链接到只读段，两端共用 A:/src/ 路径。
 # ---------------------------------------------------------------------------
 if(CARMW_BUILD_UI)
     if(CARMW_PLATFORM STREQUAL "PC")
@@ -167,17 +197,14 @@ if(CARMW_BUILD_UI)
         src/ui/ui_display.c
         src/ui/ui_assets.c
         src/ui/ui_app.c
+        src/ui/ui_boot.c
         src/ui/ui_i18n.c
         src/ui/car_ui_key.c
         src/ui/ui_session.c
         src/ui/ui_style_registry.c
         src/ui/widgets/ui_lamp.c
+        src/ui/widgets/ui_dial_band_forester.c
         src/ui/widgets/ui_dial.c
-        src/ui/SpeedDial/speed_forester1.c
-        src/ui/RotationDial/rotate_forester1.c
-        src/ui/widgets/ui_tick.c
-        src/ui/FuelTank/fuel_forester1.c
-        src/ui/WaterTemp/water_forester1.c
         src/ui/ComControl/ui_gear.c
         src/ui/ComControl/ui_mileage.c
         src/ui/ComControl/ui_range.c
@@ -189,7 +216,7 @@ if(CARMW_BUILD_UI)
         src/ui/ComControl/ui_small_door.c
         src/ui/ComControl/ui_lamp_row.c
         src/ui/ComControl/ui_lamp_group.c
-        src/ui/PageModel/page_subaru_forester1.c
+        src/ui/PageModel/page_violet_twin.c
         src/ui/PageModel/page_itinerary.c
         src/ui/PageModel/page_tire.c
         src/ui/PageModel/page_chassis.c
@@ -201,6 +228,8 @@ if(CARMW_BUILD_UI)
         src/ui/PageModel/page_music.c
         src/ui/PageModel/page_connect.c
         src/ui/PageModel/page_general12.c
+        src/ui/PageModel/general_cluster.c
+        src/ui/PageModel/page_general13.c
         src/ui/PageModel/page_general1.c
         src/ui/overlays/ov_door.c
         src/ui/overlays/ov_tire.c
@@ -218,6 +247,12 @@ if(CARMW_BUILD_UI)
     target_compile_options(carmw_ui PRIVATE ${CARMW_WARN_FLAGS})
     target_compile_definitions(carmw_ui PUBLIC "CARMW_PLATFORM_${CARMW_PLATFORM}=1")
 
+    if(CARMW_PLATFORM STREQUAL "BOARD")
+        enable_language(ASM)
+        include(tools/embed_assets.cmake)
+        target_compile_definitions(carmw PUBLIC CARMW_EMBED_ASSETS=1)
+    endif()
+
     # PC 专用离屏截图（ui_png 写 PNG + ui_snapshot 重绘屏幕），用于 D1 视觉对比
     if(CARMW_PLATFORM STREQUAL "PC")
         find_package(ZLIB REQUIRED)
@@ -226,6 +261,22 @@ if(CARMW_BUILD_UI)
     endif()
 
     if(CARMW_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
+        # Older component tests exercise the retired Forester dial widgets directly.
+        target_sources(carmw_ui PRIVATE
+            src/ui/SpeedDial/speed_forester1.c
+            src/ui/RotationDial/rotate_forester1.c
+            src/ui/widgets/ui_tick.c
+            src/ui/FuelTank/fuel_forester1.c
+        )
+
+        add_executable(carmw_assets_tests tests/test_assets.c)
+        target_link_libraries(carmw_assets_tests PRIVATE carmw_ui)
+        target_compile_options(carmw_assets_tests PRIVATE ${CARMW_WARN_FLAGS})
+        add_test(NAME carmw_assets COMMAND carmw_assets_tests)
+        if(CARMW_PLATFORM STREQUAL "PC")
+            set_tests_properties(carmw_assets PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        endif()
+
         add_executable(carmw_display_tests tests/test_display.c)
         target_link_libraries(carmw_display_tests PRIVATE carmw_ui)
         target_compile_options(carmw_display_tests PRIVATE ${CARMW_WARN_FLAGS})
@@ -235,11 +286,20 @@ if(CARMW_BUILD_UI)
         target_link_libraries(carmw_upgrade_ui_tests PRIVATE carmw_ui)
         target_compile_options(carmw_upgrade_ui_tests PRIVATE ${CARMW_WARN_FLAGS})
         add_test(NAME carmw_upgrade_ui COMMAND carmw_upgrade_ui_tests)
+        set_tests_properties(carmw_upgrade_ui PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
         add_executable(carmw_i18n_tests tests/test_i18n.c)
         target_link_libraries(carmw_i18n_tests PRIVATE carmw_ui)
         target_compile_options(carmw_i18n_tests PRIVATE ${CARMW_WARN_FLAGS})
         add_test(NAME carmw_i18n COMMAND carmw_i18n_tests)
+
+        add_executable(carmw_boot_logo_ui_tests tests/test_boot_logo_ui.c)
+        target_link_libraries(carmw_boot_logo_ui_tests PRIVATE carmw_ui)
+        target_compile_options(carmw_boot_logo_ui_tests PRIVATE ${CARMW_WARN_FLAGS})
+        add_test(NAME carmw_boot_logo_ui COMMAND carmw_boot_logo_ui_tests)
+        set_tests_properties(carmw_boot_logo_ui PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
         add_executable(carmw_font_tests tests/test_fonts.c)
         target_link_libraries(carmw_font_tests PRIVATE carmw_ui)
@@ -269,6 +329,13 @@ if(CARMW_BUILD_UI)
         set_tests_properties(carmw_turn_signal PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 
+        add_executable(carmw_general13_tests tests/test_general13.c)
+        target_link_libraries(carmw_general13_tests PRIVATE carmw_ui)
+        target_compile_options(carmw_general13_tests PRIVATE ${CARMW_WARN_FLAGS})
+        add_test(NAME carmw_general13 COMMAND carmw_general13_tests)
+        set_tests_properties(carmw_general13 PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
         add_executable(carmw_dial_tests tests/test_dial.c)
         target_link_libraries(carmw_dial_tests PRIVATE carmw_ui)
         target_compile_options(carmw_dial_tests PRIVATE ${CARMW_WARN_FLAGS})
@@ -282,9 +349,17 @@ if(CARMW_BUILD_UI)
         add_test(NAME carmw_steering_key COMMAND carmw_steering_key_tests)
         set_tests_properties(carmw_steering_key PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+        # ctest -L cluster 可单独验证三套仪表的显示、切换、按键和遮挡。
+        add_test(NAME carmw_cluster_overlays COMMAND carmw_overlay_tests --cluster)
+        add_test(NAME carmw_cluster_keys COMMAND carmw_steering_key_tests --cluster)
+        set_tests_properties(carmw_cluster_overlays carmw_cluster_keys PROPERTIES
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(carmw_cluster_overlays carmw_cluster_keys carmw_general13
+            carmw_turn_signal carmw_dial PROPERTIES LABELS cluster)
     endif()
 
-    add_executable(carmw_ui_demo main.c)
+    add_executable(carmw_ui_demo main.c src/demo_controls.c)
     target_include_directories(carmw_ui_demo PRIVATE src)
     target_link_libraries(carmw_ui_demo PRIVATE carmw_ui)
     target_compile_options(carmw_ui_demo PRIVATE ${CARMW_WARN_FLAGS})

@@ -77,7 +77,13 @@ typedef enum {
     UI_SETTINGS_VIEW_EPS,               /* 驾驶辅助菜单 → 电动助力转向 */
     UI_SETTINGS_VIEW_PARKING,           /* 驾驶辅助菜单 → 驻车辅助 */
     UI_SETTINGS_VIEW_CHASSIS,           /* 驾驶辅助菜单 → 底盘控制 */
+    UI_SETTINGS_VIEW_CAR_COLOR,
+    UI_SETTINGS_VIEW_FACTORY_LOGO,
 } ui_settings_view_t;
+
+typedef enum {
+    UI_LOGO_CONFIRM, UI_LOGO_UPDATING, UI_LOGO_FAILED
+} ui_logo_state_t;
 
 /*
  * 驻车辅助（Qt ParkAssist）：移动物体 / 前方雷达 / 倒车雷达 / 显示 /
@@ -117,7 +123,7 @@ typedef enum {
     UI_SETTINGS_ROUTINE_DAYLIGHT = 0,  /* 白天亮度 0~100 */
     UI_SETTINGS_ROUTINE_NIGHTLIGHT = 1,/* 黑夜亮度 0~100 */
     UI_SETTINGS_ROUTINE_SPEED_LIMIT = 2, /* 超速报警开关 */
-    UI_SETTINGS_ROUTINE_SPEED_WARN = 3,  /* 超速预警值：未迁移 */
+    UI_SETTINGS_ROUTINE_SPEED_WARN = 3,  /* 超速预警值：数字滚轮 + 确认 */
     UI_SETTINGS_ROUTINE_BACK = 4,      /* 返回 */
     UI_SETTINGS_ROUTINE_COUNT = 5,
 } ui_settings_routine_item_t;
@@ -176,8 +182,9 @@ typedef enum {
     UI_SETTINGS_MYCAR_ROUTINE = 3,      /* 常规设置 */
     UI_SETTINGS_MYCAR_ECO = 4,          /* ECO 设置 */
     UI_SETTINGS_MYCAR_ECO_HISTORY = 5,  /* ECO 历史信息 */
-    UI_SETTINGS_MYCAR_BACK = 6,         /* 返回 */
-    UI_SETTINGS_MYCAR_COUNT = 7,
+    UI_SETTINGS_MYCAR_COLOR = 6,
+    UI_SETTINGS_MYCAR_BACK = 7,         /* 返回 */
+    UI_SETTINGS_MYCAR_COUNT = 8,
 } ui_settings_mycar_item_t;
 
 /*
@@ -188,7 +195,7 @@ typedef enum {
 #define UI_SETTINGS_ECO_HISTORY_BAR_H 180
 
 /* 中心卡片数量（与 PageCenterCards 的勾选清单一致） */
-#define UI_SETTINGS_CARD_COUNT 10U
+#define UI_SETTINGS_CARD_COUNT 6U
 
 /*
  * 层级状态：Qt 的 settingStackView 深度 + 各页 selectedIndex。
@@ -202,6 +209,7 @@ typedef struct {
     uint8_t mycar_index; /* menuIndex */
     uint8_t mycar_child; /* childIndex，0xFF = -1 */
     uint8_t style_index;
+    uint8_t color_row;
     uint8_t unit_index;
     uint8_t card_index;  /* PageCenterCards.selectIndex 初值 0 */
     uint8_t info_index;  /* 信息选项子项，0xFF = -1 */
@@ -235,15 +243,15 @@ typedef struct {
     uint16_t date_values[5];
     uint16_t date_year_base;      /* 年份滚轮起点：max(2000, 当前年 - 5)，Qt yearModel */
     uint8_t date_focus;           /* 滚轮焦点列 0~4，5 = 确认；0xFF = 未进入滚轮 */
-    /* Qt PageDateSettings：itemIndex 0 滚轮 / 1 时间制式 / 2 时间源 / 3 返回；
-     * childNextOrBack = 光标移动到端点后反向 */
-    uint8_t date_item;
+    uint8_t date_item;            /* 0 滚轮 / 1 返回 */
     bool date_child_back;
     uint8_t factory_index;
     uint8_t factory_digits[6];
     bool factory_child_back;     /* 密码滚轮焦点到端点后反向，Qt childNextOrBack */
     bool factory_unlocked;
     bool factory_error;
+    ui_logo_state_t logo_state;
+    bool logo_confirm;
 } ui_settings_state_t;
 
 typedef struct {
@@ -255,6 +263,10 @@ typedef struct {
     lv_obj_t *mycar_list;           /* 我的座驾子项列表 */
     lv_obj_t *mycar_rows[UI_SETTINGS_MYCAR_COUNT];
     lv_obj_t *style_list;
+    lv_obj_t *color_list;
+    lv_obj_t *color_slider;
+    lv_obj_t *color_name;
+    lv_obj_t *color_swatches;
     lv_obj_t *unit_list;            /* 里程/温度选项 + 确定 */
     lv_obj_t *card_list;            /* 中心卡片勾选 + 返回 */
     lv_obj_t *info_list;            /* 信息选项：行车信息 + 返回 */
@@ -266,6 +278,8 @@ typedef struct {
     lv_obj_t *eco_list;             /* ECO 设置：ECO 指示 + 返回 */
     lv_obj_t **eco_rows;
     /* ECO 历史信息：复用列表容器，内部是一张柱状图卡片 */
+    bool eco_current_valid;
+    uint16_t eco_current_x10;
     lv_obj_t *eco_hist_list;
     lv_obj_t *eco_hist_bars[UI_SETTINGS_ECO_HISTORY_SLOTS]; /* 历史 4 根蓝柱 */
     lv_obj_t *eco_hist_cur_bar;    /* 当前平均油耗（白柱） */
@@ -306,22 +320,16 @@ typedef struct {
     lv_obj_t *select_list;          /* 通用多选页 */
     lv_obj_t *select_rows[UI_SETTINGS_SELECT_MAX];
     lv_obj_t *speed_warn_list;
+    lv_obj_t *speed_warn_ok_row;    /* 超速预警值：确认行 */
     lv_obj_t *date_list;
     lv_obj_t *date_rows[9];
-    /* 日期时间滚轮页（Qt PageDateSettings instrumentMode） */
+    /* 日期时间滚轮页（Qt PageDateSettings） */
     lv_obj_t *date_wheel_list;
     lv_obj_t *date_wheel_group;    /* 滚轮条整体（Qt dateTimeItem，负责 scale 动画） */
-    lv_obj_t *date_wheel_box;      /* 滚轮背景 */
-    lv_obj_t *date_wheel_cols[5];  /* 年/月/日/时/分 三行文本栏 */
-    lv_obj_t *date_wheel_cells[5][3];
+    lv_obj_t *date_wheel_cols[5];  /* 年/月/日/时/分滚轮 */
     lv_obj_t *date_wheel_confirm;
-    lv_obj_t *date_wheel_format;
-    lv_obj_t *date_wheel_source;
     lv_obj_t *date_wheel_back;
-    lv_obj_t *date_wheel_rows[3];  /* 时间制式 / 时间源 / 返回 */
     car_clock_t date_clock;
-    car_units_t date_units;
-    uint8_t time_source;
     char connect_name[96];
     lv_obj_t *password_list;      /* Qt PagePasswordSettings：原图 + 四列滚轮 */
     lv_obj_t *password_bg;
@@ -330,6 +338,7 @@ typedef struct {
     lv_obj_t *password_back;
     lv_obj_t *factory_list;
     lv_obj_t *factory_rows[20];
+    lv_obj_t *logo_dialog, *logo_message, *logo_hint, *logo_ok, *logo_cancel;
     car_car_model_t factory_models;
     lv_obj_t *system_list;
     lv_obj_t *system_rows[UI_SETTINGS_SYSTEM_COUNT];
@@ -369,6 +378,8 @@ void ui_settings_page_set_settings(car_settings_t *settings);
  */
 typedef void (*ui_settings_page_cmd_cb_t)(const car_cmd_t *cmd);
 void ui_settings_page_set_cmd_cb(ui_settings_page_cmd_cb_t cb);
+typedef bool (*ui_settings_logo_cb_t)(bool on);
+void ui_settings_page_set_logo_cb(ui_settings_logo_cb_t cb);
 
 /* Platform callbacks run on the UI thread; start must only enqueue work. */
 typedef bool (*ui_settings_cleanup_start_cb_t)(void);
@@ -393,9 +404,9 @@ void ui_settings_page_refresh(ui_settings_page_t *page);
 
 /*
  * ECO 历史页的“当前”平均油耗（×10，Qt GlobalData.items.avgfuel）。
- * ui_app 每次 push 视图状态时注入，历史页按它画白柱并参与最佳值。
+ * ui_app 每次 push 视图状态时注入，历史页仅在数据有效时绘制白柱。
  */
-void ui_settings_page_set_eco_current(ui_settings_page_t *page, uint16_t avg_x10);
+void ui_settings_page_set_eco_current(ui_settings_page_t *page, bool valid, uint16_t avg_x10);
 
 /*
  * 驾驶辅助三项的 MCU 回读值（ui_app 每次 apply 注入）。
@@ -426,8 +437,7 @@ void ui_settings_page_set_service(ui_settings_page_t *page,
                                   const car_maintenance_t *maint);
 void ui_settings_page_set_speed_warning(ui_settings_page_t *page, bool valid,
                                         uint8_t speed_kph);
-void ui_settings_page_set_date(ui_settings_page_t *page, const car_clock_t *clock,
-                               const car_units_t *units, uint8_t source);
+void ui_settings_page_set_date(ui_settings_page_t *page, const car_clock_t *clock);
 void ui_settings_page_set_version(ui_settings_page_t *page,
                                   const char *main_version, bool main_valid,
                                   const char *chip_version, bool chip_valid,
